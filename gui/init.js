@@ -103,31 +103,44 @@ module.exports = plugin.defineWindow((ctx) => {
   async function poll() {
     if (disposed) return;
     let ok = false;
+    let rpcErr = null;
     // Primary: server RPC to the plugin (Psychoscript has no fetch global).
     try {
       if (Server && typeof Server.RpcAsync === "function") {
         const res = await Server.RpcAsync("local.opencode-swarm-board", "getSnapshot", {}, {});
-        const out = (res && (res.json ?? res.output)) ?? res;
-        const snap = out && out.snapshot ? out.snapshot : out;
-        if (snap && typeof snap === "object") {
-          noteSnapshot(snap);
-          info = { snapshot: snap, board: snap.board ?? null, url: snap.boardUrl || null };
-          infoError = null;
-          ok = true;
+        if (res && res.ok && res.json && typeof res.json === "object") {
+          const out = res.json;
+          const snap = out && out.snapshot ? out.snapshot : out;
+          if (snap && typeof snap === "object") {
+            noteSnapshot(snap);
+            info = { snapshot: snap, board: snap.board ?? null, url: snap.boardUrl || null };
+            infoError = null;
+            ok = true;
+          }
+        } else if (res && res.ok === false) {
+          rpcErr = "RPC " + (res.status || 0) + ": " + String(res.error || res.text || "failed").slice(0, 160);
+        } else {
+          rpcErr = "RPC returned empty payload";
         }
+      } else {
+        rpcErr = "Server.RpcAsync unavailable";
       }
-    } catch {
-      // fall through to fetch fallback
+    } catch (err) {
+      rpcErr = "RPC error: " + (err && err.message ? String(err.message) : String(err));
     }
     if (!ok) {
-      try {
-        const res = await fetch(GUI_INFO_URL);
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        info = await res.json();
-        infoError = null;
-        ok = true;
-      } catch (err) {
-        infoError = err && err.message ? String(err.message) : String(err);
+      if (typeof fetch === "function") {
+        try {
+          const res = await fetch(GUI_INFO_URL);
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          info = await res.json();
+          infoError = null;
+          ok = true;
+        } catch (err) {
+          infoError = rpcErr || (err && err.message ? String(err.message) : String(err));
+        }
+      } else {
+        infoError = rpcErr || "Board server unreachable";
       }
     }
     if (contrib && typeof contrib.Refresh === "function") {
