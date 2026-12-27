@@ -1,0 +1,9 @@
+node_modules/
+.opencode-swarm-board/
+*.db
+*.db-wal
+*.db-shm
+board.jsonl
+sessions.json
+.env
+.DS_Store
