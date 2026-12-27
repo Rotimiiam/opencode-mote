@@ -90,10 +90,59 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  // Warm-beehive visual language: honeytone washes over theme surfaces,
+  // semantic status/kind shown through text color rather than pill chrome.
+  const C = {
+    honey: "#C99A45",
+    honeyBright: "#E3B564",
+    line: "#D7A14426",
+    card: "#D7A1440D",
+    cardLine: "#D7A1441F",
+    ok: "#A9B98B",
+    err: "#CF7C62",
+    muted: "#8F8070",
+  };
+
+  function toneFor(value) {
+    const v = String(value || "").toLowerCase();
+    if (v === "working" || v === "assigned" || v === "open") return C.honeyBright;
+    if (v === "waiting" || v === "done" || v === "verdict" || v === "handoff" || v === "complete") return C.ok;
+    if (v === "killed" || v === "blocked" || v === "alert" || v === "failed") return C.err;
+    if (v === "question" || v === "brief" || v === "progress") return C.honey;
+    return C.muted;
+  }
+
+  function fmtTime(ts) {
+    if (!ts) return "";
+    const d = new Date(ts);
+    if (isNaN(d.getTime())) return "";
+    try {
+      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    } catch {
+      return "";
+    }
+  }
+
+  function card(key, children) {
+    return ui.col({ key, gap: 3, pad: 8, fill: C.card, border: C.cardLine, radius: 6 }, children);
+  }
+
+  function eyebrow(key, label) {
+    return ui.text(label.toUpperCase(), { key, size: 10, weight: 650, color: C.honey });
+  }
+
+  function section(key, label, children) {
+    return ui.col({ key, gap: 6 }, [
+      eyebrow(key + "-eyebrow", label),
+      ui.box({ key: key + "-rule", w: "full", h: 1, fill: C.line }),
+      ...children,
+    ]);
+  }
+
   function statTile(key, label, value) {
-    return ui.col({ key, gap: 2, pad: 8, fill: "surface-1", border: "border-weak", radius: 6, grow: 1 }, [
-      ui.text(label.toUpperCase(), { key: key + "-label", size: 10, color: "text-weak" }),
-      ui.text(String(value), { key: key + "-value", size: 16, weight: "semibold", color: "text-strong" }),
+    return ui.col({ key, gap: 2, pad: 9, fill: C.card, border: C.cardLine, radius: 6, grow: 1 }, [
+      ui.text(label.toUpperCase(), { key: key + "-label", size: 9, weight: 650, color: C.honey }),
+      ui.text(String(value), { key: key + "-value", size: 18, weight: 650, color: "text-strong", tabular: true }),
     ]);
   }
 
@@ -101,20 +150,26 @@ module.exports = plugin.defineWindow((ctx) => {
     const snap = info && info.snapshot;
     const board = (snap && snap.board) || (info && info.board);
     const title = (board && board.title) || "Swarm Board";
+    const boardStatus = board && board.status ? String(board.status) : "";
     const children = [
-      ui.row({ key: "sb-head", gap: 8, align: "center" }, [
-        ui.text(title, { key: "sb-title", size: 13, weight: "semibold", color: "text-strong", grow: 1 }),
-        ui.text(board && board.status ? String(board.status) : "", {
-          key: "sb-status",
-          size: 11,
-          color: "text-weak",
-        }),
+      ui.col({ key: "sb-head", gap: 2 }, [
+        eyebrow("sb-kicker", "Swarm Board"),
+        ui.row({ key: "sb-head-row", gap: 8, align: "center" }, [
+          ui.text(title, { key: "sb-title", size: 15, weight: 650, color: "text-strong", grow: 1, wrap: true }),
+          ui.text(boardStatus.toUpperCase(), {
+            key: "sb-status",
+            size: 10,
+            weight: 650,
+            color: toneFor(boardStatus),
+          }),
+        ]),
       ]),
+      ui.box({ key: "sb-head-rule", w: "full", h: 1, fill: C.line }),
     ];
 
     if (!info) {
       children.push(
-        ui.row({ key: "sb-loading", gap: 8, align: "center" }, [
+        ui.row({ key: "sb-loading", gap: 8, align: "center", mt: 8 }, [
           ui.loader({ key: "sb-loader", size: 16 }),
           ui.text(infoError ? "Board server unreachable: " + infoError : "Connecting to swarm board…", {
             key: "sb-loading-text",
@@ -126,12 +181,15 @@ module.exports = plugin.defineWindow((ctx) => {
       );
     } else if (!snap || snap.empty) {
       children.push(
-        ui.text("No active swarm board yet. Run /swarm-board in chat to start one.", {
-          key: "sb-empty",
-          size: 12,
-          color: "text-weak",
-          wrap: true,
-        }),
+        ui.col({ key: "sb-empty", gap: 4, mt: 8 }, [
+          ui.text("No active board", { key: "sb-empty-title", size: 13, weight: 650, color: "text-strong" }),
+          ui.text("Run /swarm-board in chat to start one. The panel fills in as the swarm begins working.", {
+            key: "sb-empty-text",
+            size: 12,
+            color: "text-weak",
+            wrap: true,
+          }),
+        ]),
       );
     } else {
       const members = Array.isArray(snap.members) ? snap.members : [];
@@ -140,7 +198,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const claims = Array.isArray(snap.claims) ? snap.claims : [];
       const doneTasks = tasks.filter((t) => t.status === "done").length;
       children.push(
-        ui.row({ key: "sb-stats", gap: 8 }, [
+        ui.row({ key: "sb-stats", gap: 6 }, [
           statTile("sb-stat-members", "Members", members.filter((m) => m.state !== "killed").length),
           statTile("sb-stat-posts", "Posts", posts.length),
           statTile("sb-stat-tasks", "Tasks", doneTasks + "/" + tasks.length),
@@ -149,49 +207,97 @@ module.exports = plugin.defineWindow((ctx) => {
       );
       if (board && board.objective) {
         children.push(
-          ui.text(String(board.objective), { key: "sb-objective", size: 12, color: "text-weak", wrap: true }),
+          ui.col({ key: "sb-objective-block", gap: 4, pad: 10, fill: C.card, border: C.cardLine, radius: 6 }, [
+            eyebrow("sb-objective-eyebrow", "Objective"),
+            ui.text(String(board.objective), { key: "sb-objective", size: 13, color: "text-strong", wrap: true }),
+          ]),
         );
       }
       if (members.length > 0) {
         children.push(
-          ui.col({ key: "sb-members", gap: 4 }, [
-            ui.text("Members", { key: "sb-members-title", size: 12, weight: "semibold", color: "text-strong" }),
-            ...members.map((m) =>
-              ui.text(
-                m.name + "  ·  " + (m.role || "worker") + "  ·  " + (m.state || "") + (m.modelId ? "  ·  " + m.modelId : ""),
-                { key: "sb-member-" + m.name, size: 12, color: "text-weak", wrap: true },
-              ),
+          section(
+            "sb-members",
+            "Members · " + members.length,
+            members.map((m) =>
+              card("sb-member-" + m.name, [
+                ui.row({ key: "sb-member-row-" + m.name, gap: 8, align: "center", justify: "between" }, [
+                  ui.text(m.name, { key: "sb-member-name-" + m.name, size: 12, weight: 650, color: "text-strong", grow: 1 }),
+                  ui.text(String(m.state || "").toUpperCase(), {
+                    key: "sb-member-state-" + m.name,
+                    size: 9,
+                    weight: 650,
+                    color: toneFor(m.state),
+                  }),
+                ]),
+                ui.text(
+                  (m.role || "worker") + (m.modelId ? "  ·  " + m.modelId : "") + (m.activity ? "  ·  " + m.activity : ""),
+                  { key: "sb-member-meta-" + m.name, size: 11, color: "text-weak", wrap: true },
+                ),
+              ]),
             ),
-          ]),
+          ),
         );
       }
       if (tasks.length > 0) {
         children.push(
-          ui.col({ key: "sb-tasks", gap: 4 }, [
-            ui.text("Tasks", { key: "sb-tasks-title", size: 12, weight: "semibold", color: "text-strong" }),
-            ...tasks.map((t) =>
-              ui.text(
-                "#" + t.seq + "  " + (t.label || "") + "  ·  " + (t.assigneeName || "-") + "  ·  " + (t.status || ""),
-                { key: "sb-task-" + t.seq, size: 12, color: "text-weak", wrap: true },
-              ),
+          section(
+            "sb-tasks",
+            "Tasks · " + doneTasks + " of " + tasks.length + " done",
+            tasks.map((t) =>
+              card("sb-task-" + t.seq, [
+                ui.row({ key: "sb-task-row-" + t.seq, gap: 8, align: "center", justify: "between" }, [
+                  ui.row({ key: "sb-task-main-" + t.seq, gap: 6, align: "center", grow: 1 }, [
+                    ui.text("#" + t.seq, { key: "sb-task-seq-" + t.seq, size: 11, weight: 650, color: C.honey, tabular: true }),
+                    ui.text(t.label || "", { key: "sb-task-label-" + t.seq, size: 12, color: "text-strong", wrap: true, grow: 1 }),
+                  ]),
+                  ui.text(String(t.status || "").toUpperCase(), {
+                    key: "sb-task-status-" + t.seq,
+                    size: 9,
+                    weight: 650,
+                    color: toneFor(t.status),
+                  }),
+                ]),
+                ui.text(t.assigneeName ? "Assigned to " + t.assigneeName : "Unassigned", {
+                  key: "sb-task-meta-" + t.seq,
+                  size: 11,
+                  color: "text-weak",
+                  wrap: true,
+                }),
+              ]),
             ),
-          ]),
+          ),
         );
       }
       if (posts.length > 0) {
         children.push(
-          ui.col({ key: "sb-posts", gap: 6 }, [
-            ui.text("Recent posts", { key: "sb-posts-title", size: 12, weight: "semibold", color: "text-strong" }),
-            ...posts
+          section(
+            "sb-posts",
+            "Recent posts",
+            posts
               .slice(-8)
               .reverse()
               .map((p) =>
-                ui.text(
-                  "#" + p.boardSeq + " @" + p.authorName + ": " + String(p.body || "").slice(0, 160),
-                  { key: "sb-post-" + p.boardSeq, size: 12, color: "text-weak", wrap: true },
-                ),
+                card("sb-post-" + p.boardSeq, [
+                  ui.row({ key: "sb-post-row-" + p.boardSeq, gap: 6, align: "center" }, [
+                    ui.text("#" + p.boardSeq, { key: "sb-post-seq-" + p.boardSeq, size: 11, weight: 650, color: C.honey, tabular: true }),
+                    ui.text("@" + p.authorName, { key: "sb-post-author-" + p.boardSeq, size: 12, weight: 650, color: "text-strong", grow: 1 }),
+                    ui.text(String(p.kind || "").toUpperCase(), {
+                      key: "sb-post-kind-" + p.boardSeq,
+                      size: 9,
+                      weight: 650,
+                      color: toneFor(p.kind),
+                    }),
+                    ui.text(fmtTime(p.createdAt), { key: "sb-post-time-" + p.boardSeq, size: 10, color: "text-weak", tabular: true }),
+                  ]),
+                  ui.text(String(p.body || "").slice(0, 160), {
+                    key: "sb-post-body-" + p.boardSeq,
+                    size: 12,
+                    color: "text-weak",
+                    wrap: true,
+                  }),
+                ]),
               ),
-          ]),
+          ),
         );
       }
     }
@@ -225,10 +331,11 @@ module.exports = plugin.defineWindow((ctx) => {
         },
       }),
     );
+    children.push(ui.box({ key: "sb-actions-rule", w: "full", h: 1, fill: C.line, mt: 4 }));
     children.push(ui.row({ key: "sb-actions", gap: 6, align: "center" }, actions));
 
     return ui.col(
-      { key: "swarm-board-native", w: "full", grow: 1, minH: 0, scrollY: true, pad: 12, gap: 12 },
+      { key: "swarm-board-native", w: "full", grow: 1, minH: 0, scrollY: true, pad: 14, gap: 12 },
       children,
     );
   }

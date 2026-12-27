@@ -173,112 +173,346 @@ function renderHtml(): string {
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>OpenCode Swarm Board</title>
 <style>
-  :root { --bg:#0d1117; --card:#161b22; --border:#30363d; --text:#e6edf3; --muted:#8b949e; --accent:#58a6ff; --ok:#3fb950; --warn:#d29922; --err:#f85149; }
-  * { box-sizing:border-box; }
-  body { margin:0; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif; background:var(--bg); color:var(--text); }
-  header { display:flex; align-items:center; justify-content:space-between; padding:12px 20px; border-bottom:1px solid var(--border); background:var(--card); }
-  header h1 { margin:0; font-size:16px; }
-  .tabs { display:flex; gap:8px; padding:10px 20px; border-bottom:1px solid var(--border); }
-  .tab { background:transparent; color:var(--muted); border:1px solid var(--border); padding:6px 12px; border-radius:6px; cursor:pointer; font-size:13px; }
-  .tab.active { background:var(--accent); color:#0d1117; border-color:var(--accent); font-weight:600; }
-  main { padding:20px; max-width:1100px; margin:0 auto; }
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; margin-bottom:16px; }
-  .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px; }
-  .card h3 { margin:0 0 8px 0; font-size:13px; color:var(--muted); text-transform:uppercase; }
-  .stat { font-size:24px; font-weight:700; }
-  .post { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:12px; margin-bottom:10px; }
-  .post-head { display:flex; gap:8px; align-items:center; font-size:12px; color:var(--muted); margin-bottom:6px; }
-  .badge { padding:2px 6px; border-radius:4px; font-size:11px; background:#21262d; color:var(--text); }
-  .badge.working { background:#1f6feb33; color:var(--accent); }
-  .badge.waiting { background:#3fb95022; color:var(--ok); }
-  .badge.killed,.badge.alert { background:#f8514922; color:var(--err); }
-  .badge.verdict,.badge.done { background:#3fb95033; color:var(--ok); }
-  pre { white-space:pre-wrap; word-break:break-word; margin:0; font-family:ui-monospace,SFMono-Regular,monospace; font-size:13px; }
-  table { width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:8px; overflow:hidden; }
-  th,td { text-align:left; padding:10px 12px; border-bottom:1px solid var(--border); font-size:13px; }
-  th { color:var(--muted); font-weight:600; }
-  svg { width:100%; height:420px; background:var(--card); border:1px solid var(--border); border-radius:8px; }
+  :root {
+    --bg: #16120e;
+    --panel: #1e1913;
+    --panel-2: #241d16;
+    --line: #332b21;
+    --line-soft: #282119;
+    --ink: #f2e9db;
+    --ink-dim: #b9ab95;
+    --ink-faint: #9c8e78;
+    --honey: #d7a144;
+    --honey-bright: #ecc06a;
+    --honey-wash: rgba(215, 161, 68, 0.09);
+    --ok: #a9b98b;
+    --err: #cf7c62;
+    --serif: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, ui-serif, serif;
+    --sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { background: var(--bg); }
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='49' viewBox='0 0 28 49'%3E%3Cpath d='M13.99 9.25l13 7.5v15l-13 7.5L1 31.75v-15l12.99-7.5zM3 17.9v12.7l10.99 6.34 11-6.35V17.9l-11-6.34L3 17.9zM0 15l12.98-7.5V0h-2v6.35L0 12.69v2.3zm0 18.5L12.98 41v8h-2v-6.85L0 35.81v-2.3zM15 0v7.5L27.99 15H28v-2.31h-.01L17 6.35V0h-2zm0 49v-8l12.99-7.5H28v2.31h-.01L17 42.15V49h-2z' fill='%23d7a144' fill-opacity='0.055' fill-rule='evenodd'/%3E%3C/svg%3E");
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 14px;
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  .shell { max-width: 1080px; margin: 0 auto; padding: 0 32px 56px; }
+  .masthead { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 40px 0 26px; animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) both; }
+  .brand { display: flex; align-items: center; gap: 16px; min-width: 0; }
+  .mark { flex: none; color: var(--honey); }
+  .brand-text { min-width: 0; }
+  #title { margin: 0; font-family: var(--serif); font-size: 30px; line-height: 1.15; font-weight: 500; letter-spacing: -0.012em; color: var(--ink); overflow-wrap: anywhere; }
+  .meta { display: block; margin-top: 5px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.06em; color: var(--ink-faint); }
+  .pill { display: inline-flex; align-items: center; gap: 8px; flex: none; padding: 5px 13px 5px 11px; border: 1px solid var(--line); border-radius: 999px; font-size: 10.5px; letter-spacing: 0.13em; text-transform: uppercase; color: var(--ink-dim); white-space: nowrap; }
+  .pill .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink-faint); }
+  .pill.status-active .dot, .pill.status-running .dot { background: var(--honey); }
+  .pill.status-done .dot, .pill.status-complete .dot, .pill.status-closed .dot { background: var(--ok); }
+  .pill.status-archived .dot, .pill.status-paused .dot { background: var(--err); }
+  .tabs { display: flex; gap: 30px; border-bottom: 1px solid var(--line); overflow-x: auto; animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) 0.06s both; }
+  .tab { position: relative; appearance: none; background: none; border: 0; padding: 12px 0 14px; margin: 0; font-family: var(--sans); font-size: 11px; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase; color: var(--ink-faint); cursor: pointer; white-space: nowrap; transition: color 0.18s ease; }
+  .tab:hover { color: var(--ink-dim); }
+  .tab.active { color: var(--ink); }
+  .tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: var(--honey); }
+  .tab:focus-visible { outline: 2px solid var(--honey); outline-offset: 4px; border-radius: 2px; }
+  main { padding-top: 34px; animation: rise 0.5s cubic-bezier(0.2, 0.7, 0.2, 1) 0.12s both; }
+  .foot { display: flex; justify-content: space-between; gap: 16px; margin-top: 64px; padding-top: 16px; border-top: 1px solid var(--line-soft); font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.08em; color: var(--ink-faint); }
+  .eyebrow { display: block; margin: 0 0 14px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-faint); }
+  .eyebrow::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-right: 9px; background: var(--honey); transform: rotate(45deg) translateY(-1px); opacity: 0.85; }
+  .block { margin-top: 40px; }
+  .statband { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line-soft); }
+  .stat { padding: 16px 20px 20px 0; }
+  .stat + .stat { padding-left: 22px; border-left: 1px solid var(--line-soft); }
+  .stat .label { font-size: 10px; font-weight: 600; letter-spacing: 0.16em; text-transform: uppercase; color: var(--ink-faint); }
+  .stat .num { margin-top: 8px; font-family: var(--serif); font-size: 38px; line-height: 1.05; font-weight: 500; color: var(--ink); letter-spacing: -0.01em; }
+  .stat .num .of { font-size: 20px; color: var(--ink-faint); letter-spacing: 0; }
+  .objective { margin: 0; max-width: 68ch; padding-left: 18px; border-left: 2px solid var(--honey); font-family: var(--serif); font-size: 20px; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+  code { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border-radius: 3px; background: var(--panel-2); color: var(--honey-bright); }
+  table { width: 100%; border-collapse: collapse; }
+  thead th { padding: 0 16px 10px 0; text-align: left; font-size: 10px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-faint); border-bottom: 1px solid var(--line); }
+  tbody td { padding: 13px 16px 13px 0; text-align: left; vertical-align: top; font-size: 13.5px; color: var(--ink); border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
+  tbody tr { transition: background 0.18s ease; }
+  tbody tr:hover { background: rgba(255, 255, 255, 0.018); }
+  td.mono { font-family: var(--mono); font-size: 12px; }
+  td.seq { color: var(--honey); }
+  td.dim { color: var(--ink-dim); }
+  td.strong { font-weight: 600; }
+  td.small { font-family: var(--mono); font-size: 11.5px; color: var(--ink-dim); }
+  .badge { display: inline-flex; align-items: center; gap: 7px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.11em; text-transform: uppercase; color: var(--ink-dim); }
+  .badge::before { content: ""; flex: none; width: 5px; height: 5px; border-radius: 50%; background: currentColor; opacity: 0.9; }
+  .badge.working, .badge.assigned, .badge.question { color: var(--honey-bright); }
+  .badge.waiting, .badge.done, .badge.verdict, .badge.handoff, .badge.complete { color: var(--ok); }
+  .badge.killed, .badge.blocked, .badge.alert, .badge.failed { color: var(--err); }
+  .badge.brief, .badge.progress, .badge.open, .badge.stopped { color: var(--ink-dim); }
+  .feed { border-top: 1px solid var(--line); }
+  .post { padding: 18px 0 20px 18px; border-bottom: 1px solid var(--line-soft); border-left: 2px solid transparent; transition: border-color 0.25s ease, background 0.25s ease; }
+  .post.fresh { border-left-color: var(--honey); background: var(--honey-wash); animation: freshIn 2.2s ease-out both; }
+  .post-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 9px; }
+  .post-seq { font-family: var(--mono); font-size: 12px; color: var(--honey); }
+  .post-author { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .post-channel { font-family: var(--mono); font-size: 11.5px; color: var(--ink-faint); }
+  .post-time { margin-left: auto; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.04em; color: var(--ink-faint); }
+  .post-body { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--sans); font-size: 14px; line-height: 1.65; color: var(--ink); }
+  .empty { padding: 44px 0 32px; border-top: 1px solid var(--line); }
+  .empty p { margin: 0; max-width: 52ch; font-family: var(--serif); font-size: 19px; line-height: 1.5; color: var(--ink-dim); }
+  .graph-frame { background: var(--panel); border: 1px solid var(--line); border-radius: 5px; overflow: hidden; }
+  svg.graph { display: block; width: 100%; height: auto; }
+  .edge { fill: none; stroke: var(--honey); stroke-linecap: round; stroke-dasharray: 1 8; animation: flow 1.5s linear infinite; transition: stroke 0.25s ease, opacity 0.25s ease; }
+  .node-hex { fill: var(--panel-2); stroke: #463a2a; stroke-width: 1.25; transition: stroke 0.25s ease, fill 0.25s ease; }
+  .node-hex.is-working { stroke: var(--honey); fill: #2a2015; }
+  .node-label { fill: var(--ink); font-family: var(--sans); font-size: 11px; letter-spacing: 0.01em; }
+  .graph.pulse .edge { stroke: var(--honey-bright); opacity: 1 !important; animation-duration: 0.45s; }
+  .graph.pulse .node-hex { stroke: var(--honey); fill: #2b2114; }
+  .graph.pulse .node-hex.is-working { stroke: var(--honey-bright); }
+  @keyframes flow { to { stroke-dashoffset: -18; } }
+  @keyframes rise { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+  @keyframes freshIn { from { background: rgba(215, 161, 68, 0.18); } to { background: var(--honey-wash); } }
+  @media (max-width: 720px) {
+    .shell { padding: 0 20px 40px; }
+    .masthead { padding: 28px 0 20px; flex-wrap: wrap; }
+    #title { font-size: 24px; }
+    .tabs { gap: 22px; }
+    .statband { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .stat { padding: 14px 14px 16px 0; }
+    .stat + .stat { padding-left: 14px; }
+    .stat:nth-child(3) { border-left: 0; padding-left: 0; border-top: 1px solid var(--line-soft); }
+    .stat:nth-child(4) { border-top: 1px solid var(--line-soft); }
+    .stat .num { font-size: 30px; }
+    .post-time { margin-left: 0; }
+    .foot { flex-direction: column; gap: 6px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1 id="title">OpenCode Swarm Board</h1>
-  <span id="status" class="badge">loading...</span>
-</header>
-<div class="tabs">
-  <button class="tab active" data-tab="overview">Overview</button>
-  <button class="tab" data-tab="board">Board</button>
-  <button class="tab" data-tab="members">Members</button>
-  <button class="tab" data-tab="graph">Graph</button>
+<div class="shell">
+  <header class="masthead">
+    <div class="brand">
+      <svg class="mark" width="32" height="34" viewBox="0 0 34 36" aria-hidden="true">
+        <g fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round">
+          <path d="M17 2.5 29 9.5v14l-12 7-12-7v-14z" />
+          <path d="M5 9.5 17 16.5l12-7" />
+          <path d="M17 16.5v14" />
+        </g>
+      </svg>
+      <div class="brand-text">
+        <h1 id="title">OpenCode Swarm Board</h1>
+        <span id="meta" class="meta">awaiting board</span>
+      </div>
+    </div>
+    <span id="status" class="pill"><i class="dot"></i><span id="status-text">loading</span></span>
+  </header>
+  <nav class="tabs" role="tablist" aria-label="Board views">
+    <button class="tab active" role="tab" aria-selected="true" data-tab="overview">Overview</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="board">Board</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="members">Members</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="graph">Graph</button>
+  </nav>
+  <main id="app" role="tabpanel">Loading board…</main>
+  <footer class="foot">
+    <span>OpenCode Swarm · local board</span>
+    <span>127.0.0.1 · refreshes every 2s</span>
+  </footer>
 </div>
-<main id="app">Loading board...</main>
 <script>
 let activeTab = 'overview';
 let snapshot = null;
+let lastKey = '';
+let lastBoardId = null;
+let lastMaxSeq = null;
+let freshAbove = null;
+let pulseUntil = 0;
 
 document.querySelectorAll('.tab').forEach(btn => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
+    document.querySelectorAll('.tab').forEach(b => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
     activeTab = btn.dataset.tab;
     render();
   });
 });
 
 function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+function badgeClass(v) { return 'badge ' + String(v || '').toLowerCase().replace(/[^a-z0-9_-]/g, ''); }
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return isNaN(d.getTime()) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+function stat(label, value) {
+  return '<div class="stat"><div class="label">' + esc(label) + '</div><div class="num">' + value + '</div></div>';
+}
+function setHeader() {
+  const titleEl = document.getElementById('title');
+  const metaEl = document.getElementById('meta');
+  const statusEl = document.getElementById('status');
+  const statusText = document.getElementById('status-text');
+  if (!snapshot || snapshot.empty) {
+    titleEl.textContent = 'OpenCode Swarm Board';
+    metaEl.textContent = 'no active board';
+    statusText.textContent = 'idle';
+    statusEl.className = 'pill';
+    return;
+  }
+  const board = snapshot.board || {};
+  titleEl.textContent = board.title || 'Swarm Board';
+  metaEl.textContent = board.id || '';
+  const st = String(board.status || 'active');
+  statusText.textContent = st;
+  statusEl.className = 'pill status-' + st.toLowerCase().replace(/[^a-z0-9_-]/g, '');
+}
+
+function renderOverview() {
+  const tasks = snapshot.tasks || [];
+  const members = snapshot.members || [];
+  const openTasks = tasks.filter(t => t.status !== 'done').length;
+  const doneTasks = tasks.filter(t => t.status === 'done').length;
+  const activeMembers = members.filter(m => m.state !== 'killed').length;
+  const rows = tasks.map(t =>
+    '<tr><td class="mono seq">#' + esc(t.seq) + '</td><td>' + esc(t.label) + '</td><td class="dim">' + esc(t.assigneeName || '—') + '</td><td><span class="' + badgeClass(t.status) + '">' + esc(t.status) + '</span></td></tr>'
+  ).join('') || '<tr><td colspan="4" class="dim">No tasks yet.</td></tr>';
+  return '<section class="statband">' +
+    stat('Members', activeMembers) +
+    stat('Posts', (snapshot.posts || []).length) +
+    stat('Tasks done', doneTasks + '<span class="of"> / ' + (openTasks + doneTasks) + '</span>') +
+    stat('Claims', (snapshot.claims || []).length) +
+    '</section>' +
+    '<section class="block"><span class="eyebrow">Objective</span><p class="objective">' + esc(snapshot.board.objective || 'No objective set.') + '</p></section>' +
+    '<section class="block"><span class="eyebrow">Tasks</span><table><thead><tr><th>Seq</th><th>Task</th><th>Assignee</th><th>Status</th></tr></thead><tbody>' + rows + '</tbody></table></section>';
+}
+
+function renderBoard() {
+  const posts = (snapshot.posts || []).slice().reverse();
+  if (!posts.length) {
+    return '<div class="empty"><span class="eyebrow">Board</span><p>No posts yet. Briefs, handoffs and verdicts will appear here as the swarm works.</p></div>';
+  }
+  return '<section class="feed">' + posts.map(p => {
+    const fresh = freshAbove !== null && (p.boardSeq || 0) > freshAbove;
+    return '<article class="post' + (fresh ? ' fresh' : '') + '">' +
+      '<div class="post-head">' +
+        '<span class="post-seq">#' + esc(p.boardSeq) + '</span>' +
+        '<span class="post-author">' + esc(p.authorName) + '</span>' +
+        '<span class="post-channel">#' + esc(p.channel) + '</span>' +
+        '<span class="' + badgeClass(p.kind) + '">' + esc(p.kind) + '</span>' +
+        '<span class="post-time">' + esc(fmtTime(p.createdAt)) + '</span>' +
+      '</div>' +
+      '<pre class="post-body">' + esc(p.body) + '</pre>' +
+    '</article>';
+  }).join('') + '</section>';
+}
+
+function renderMembers() {
+  const members = snapshot.members || [];
+  if (!members.length) {
+    return '<div class="empty"><span class="eyebrow">Members</span><p>No members on this board yet.</p></div>';
+  }
+  return '<table><thead><tr><th>Name</th><th>Role</th><th>State</th><th>Model</th><th>Activity</th></tr></thead><tbody>' +
+    members.map(m =>
+      '<tr><td class="strong">' + esc(m.name) + '</td><td class="dim">' + esc(m.role) + '</td><td><span class="' + badgeClass(m.state) + '">' + esc(m.state) + '</span></td><td class="small">' + esc(m.modelId || 'inherited') + '</td><td class="dim">' + esc(m.activity || '—') + '</td></tr>'
+    ).join('') + '</tbody></table>';
+}
+
+function renderGraph() {
+  const members = snapshot.members || [];
+  if (!members.length) {
+    return '<div class="empty"><span class="eyebrow">Mention graph</span><p>No members on this board yet. The graph fills in as the swarm is assembled.</p></div>';
+  }
+  const cx = 450, cy = 210;
+  const r = Math.min(160, 60 + members.length * 15);
+  const pos = {};
+  members.forEach((m, i) => {
+    const a = (2 * Math.PI * i) / Math.max(1, members.length) - Math.PI / 2;
+    pos[m.name] = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
+  });
+  const pulsing = Date.now() < pulseUntil;
+  const edges = (snapshot.graph || []).filter(e => pos[e.from] && pos[e.to]).map((e, i) => {
+    const a = pos[e.from], b = pos[e.to];
+    const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const qx = mx + (cx - mx) * 0.22, qy = my + (cy - my) * 0.22;
+    const d = 'M ' + a.x.toFixed(1) + ' ' + a.y.toFixed(1) + ' Q ' + qx.toFixed(1) + ' ' + qy.toFixed(1) + ' ' + b.x.toFixed(1) + ' ' + b.y.toFixed(1);
+    const w = Math.min(3.2, 1 + (e.count || 0) * 0.5).toFixed(2);
+    const op = Math.min(0.85, 0.35 + (e.count || 0) * 0.08).toFixed(2);
+    return '<path class="edge" d="' + d + '" stroke-width="' + w + '" opacity="' + op + '" style="animation-delay:-' + ((i % 5) * 0.3).toFixed(1) + 's" />';
+  }).join('');
+  const hexes = members.map(m => {
+    const p = pos[m.name];
+    const pts = [];
+    for (let k = 0; k < 6; k++) {
+      const ang = Math.PI / 3 * k - Math.PI / 2;
+      pts.push((p.x + 28 * Math.cos(ang)).toFixed(1) + ',' + (p.y + 28 * Math.sin(ang)).toFixed(1));
+    }
+    const label = m.name.length > 9 ? m.name.slice(0, 8) + '…' : m.name;
+    const working = m.state === 'working' ? ' is-working' : '';
+    return '<g class="node">' +
+      '<title>' + esc(m.name + ' · ' + (m.role || 'worker') + ' · ' + (m.state || '')) + '</title>' +
+      '<polygon class="node-hex' + working + '" points="' + pts.join(' ') + '" />' +
+      '<text class="node-label" x="' + p.x.toFixed(1) + '" y="' + (p.y + 3.8).toFixed(1) + '" text-anchor="middle">' + esc(label) + '</text>' +
+    '</g>';
+  }).join('');
+  return '<div class="graph-frame"><svg class="graph' + (pulsing ? ' pulse' : '') + '" viewBox="0 0 900 420" role="img" aria-label="Member mention graph">' +
+    '<defs><pattern id="hexgrid" width="28" height="49" patternUnits="userSpaceOnUse">' +
+    '<path d="M13.99 9.25l13 7.5v15l-13 7.5L1 31.75v-15l12.99-7.5zM3 17.9v12.7l10.99 6.34 11-6.35V17.9l-11-6.34L3 17.9zM0 15l12.98-7.5V0h-2v6.35L0 12.69v2.3zm0 18.5L12.98 41v8h-2v-6.85L0 35.81v-2.3zM15 0v7.5L27.99 15H28v-2.31h-.01L17 6.35V0h-2zm0 49v-8l12.99-7.5H28v2.31h-.01L17 42.15V49h-2z" fill="#d7a144" fill-opacity="0.05" fill-rule="evenodd" />' +
+    '</pattern></defs>' +
+    '<rect width="900" height="420" fill="url(#hexgrid)" />' +
+    edges + hexes + '</svg></div>';
+}
 
 function render() {
+  if (Date.now() >= pulseUntil) freshAbove = null;
+  setHeader();
   const app = document.getElementById('app');
-  if (!snapshot || snapshot.empty) { app.innerHTML = '<div class="card">No active swarm board yet. Call <code>swarm_start</code> or <code>swarm_add</code> to begin.</div>'; return; }
-  document.getElementById('title').textContent = snapshot.board.title + ' (' + snapshot.board.id + ')';
-  document.getElementById('status').textContent = snapshot.board.status;
-
-  if (activeTab === 'overview') {
-    const openTasks = snapshot.tasks.filter(t => t.status !== 'done').length;
-    const doneTasks = snapshot.tasks.filter(t => t.status === 'done').length;
-    const activeMembers = snapshot.members.filter(m => m.state !== 'killed').length;
-    app.innerHTML = '<div class="grid">' +
-      '<div class="card"><h3>Members</h3><div class="stat">' + activeMembers + '</div></div>' +
-      '<div class="card"><h3>Posts</h3><div class="stat">' + snapshot.posts.length + '</div></div>' +
-      '<div class="card"><h3>Tasks</h3><div class="stat">' + doneTasks + '/' + (openTasks + doneTasks) + '</div></div>' +
-      '<div class="card"><h3>Claims</h3><div class="stat">' + snapshot.claims.length + '</div></div>' +
-      '</div>' +
-      '<div class="card"><h3>Objective</h3><p>' + esc(snapshot.board.objective || 'No objective set.') + '</p></div>' +
-      '<h3 style="margin-top:16px">Tasks</h3>' +
-      '<table><thead><tr><th>#</th><th>Label</th><th>Assignee</th><th>Status</th></tr></thead><tbody>' +
-      (snapshot.tasks.map(t => '<tr><td>#' + t.seq + '</td><td>' + esc(t.label) + '</td><td>' + esc(t.assigneeName || '-') + '</td><td><span class="badge ' + esc(t.status) + '">' + esc(t.status) + '</span></td></tr>').join('') || '<tr><td colspan="4">No tasks</td></tr>') +
-      '</tbody></table>';
-  } else if (activeTab === 'board') {
-    app.innerHTML = snapshot.posts.slice().reverse().map(p =>
-      '<div class="post"><div class="post-head"><strong>#' + p.boardSeq + '</strong><span>' + esc(p.authorName) + '</span><span>' + esc(p.channel) + '</span><span class="badge ' + esc(p.kind) + '">' + esc(p.kind) + '</span><span>' + new Date(p.createdAt).toLocaleTimeString() + '</span></div><pre>' + esc(p.body) + '</pre></div>'
-    ).join('') || '<div class="card">No posts yet.</div>';
-  } else if (activeTab === 'members') {
-    app.innerHTML = '<table><thead><tr><th>Name</th><th>Role</th><th>State</th><th>Model</th><th>Activity</th></tr></thead><tbody>' +
-      snapshot.members.map(m => '<tr><td>' + esc(m.name) + '</td><td>' + esc(m.role) + '</td><td><span class="badge ' + esc(m.state) + '">' + esc(m.state) + '</span></td><td>' + esc(m.modelId || 'inherited') + '</td><td>' + esc(m.activity || '-') + '</td></tr>').join('') +
-      '</tbody></table>';
-  } else if (activeTab === 'graph') {
-    const nodes = snapshot.members.map(m => m.name);
-    const cx = 450, cy = 210, r = Math.min(150, 40 + nodes.length * 18);
-    const pos = {};
-    nodes.forEach((n, i) => {
-      const a = (2 * Math.PI * i) / Math.max(1, nodes.length);
-      pos[n] = { x: cx + r * Math.cos(a), y: cy + r * Math.sin(a) };
-    });
-    const edges = snapshot.graph.filter(e => pos[e.from] && pos[e.to]).map(e =>
-      '<line x1="' + pos[e.from].x + '" y1="' + pos[e.from].y + '" x2="' + pos[e.to].x + '" y2="' + pos[e.to].y + '" stroke="#58a6ff" stroke-width="' + Math.min(6, 1 + e.count) + '" opacity="0.7" />'
-    ).join('');
-    const circles = nodes.map(n =>
-      '<g><circle cx="' + pos[n].x + '" cy="' + pos[n].y + '" r="24" fill="#21262d" stroke="#58a6ff" stroke-width="2" />' +
-      '<text x="' + pos[n].x + '" y="' + (pos[n].y + 4) + '" text-anchor="middle" fill="#e6edf3" font-size="11">' + esc(n) + '</text></g>'
-    ).join('');
-    app.innerHTML = '<svg viewBox="0 0 900 420">' + edges + circles + '</svg>';
+  if (!snapshot || snapshot.empty) {
+    app.innerHTML = '<div class="empty"><span class="eyebrow">Swarm board</span><p>No active swarm board yet. Call <code>swarm_start</code> or <code>swarm_add</code> to begin.</p></div>';
+    return;
   }
+  if (activeTab === 'overview') app.innerHTML = renderOverview();
+  else if (activeTab === 'board') app.innerHTML = renderBoard();
+  else if (activeTab === 'members') app.innerHTML = renderMembers();
+  else if (activeTab === 'graph') app.innerHTML = renderGraph();
 }
 
 async function poll() {
   try {
     const r = await fetch('/api/snapshot');
-    if (r.ok) { snapshot = await r.json(); render(); }
+    if (!r.ok) return;
+    const next = await r.json();
+    const key = JSON.stringify(next);
+    if (key === lastKey) return;
+    lastKey = key;
+    snapshot = next;
+    if (!next || next.empty) {
+      lastBoardId = null;
+      lastMaxSeq = null;
+      freshAbove = null;
+      render();
+      return;
+    }
+    const boardId = next.board ? next.board.id : null;
+    if (boardId !== lastBoardId) {
+      lastBoardId = boardId;
+      lastMaxSeq = null;
+      freshAbove = null;
+    }
+    const posts = next.posts || [];
+    const maxSeq = posts.reduce((m, p) => Math.max(m, p.boardSeq || 0), 0);
+    if (lastMaxSeq !== null && maxSeq > lastMaxSeq) {
+      pulseUntil = Date.now() + 2200;
+      freshAbove = lastMaxSeq;
+      setTimeout(render, 2300);
+    }
+    lastMaxSeq = maxSeq;
+    render();
   } catch {}
 }
 poll();
