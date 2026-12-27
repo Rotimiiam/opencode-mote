@@ -33,7 +33,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
   let boardUrl: string | null = null;
   if (config.httpEnabled !== false) {
     try {
-      boardUrl = await httpServer.start(config.httpPort ?? 0);
+      boardUrl = await httpServer.start(config.httpPort ?? 6199);
     } catch {
       boardUrl = null;
     }
@@ -370,7 +370,7 @@ async function setupV2(ctx: any) {
   const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
   let boardUrl: string | null = null;
   try {
-    boardUrl = await httpServer.start(0);
+    boardUrl = await httpServer.start(6199);
   } catch {
     boardUrl = null;
   }

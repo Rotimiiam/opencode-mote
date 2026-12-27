@@ -13,6 +13,7 @@
   },
   "files": [
     "dist",
+    "gui",
     "README.md",
     "DESIGN.md",
     "LICENSE"

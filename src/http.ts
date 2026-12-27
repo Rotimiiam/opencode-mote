@@ -20,17 +20,30 @@ export class HttpBoardServer {
   async start(preferredPort = 0): Promise<string> {
     if (this.server) return this.getUrl();
 
-    this.server = http.createServer((req, res) => this.handleRequest(req, res));
-    await new Promise<void>((resolve, reject) => {
-      this.server!.once("error", reject);
-      this.server!.listen(preferredPort, "127.0.0.1", () => {
-        const addr = this.server!.address();
-        if (addr && typeof addr === "object") {
-          this.port = addr.port;
-        }
-        resolve();
+    const tryListen = (port: number) =>
+      new Promise<void>((resolve, reject) => {
+        const srv = http.createServer((req, res) => this.handleRequest(req, res));
+        srv.once("error", reject);
+        srv.listen(port, "127.0.0.1", () => {
+          srv.removeAllListeners("error");
+          this.server = srv;
+          const addr = srv.address();
+          if (addr && typeof addr === "object") {
+            this.port = addr.port;
+          }
+          resolve();
+        });
       });
-    });
+
+    try {
+      await tryListen(preferredPort);
+    } catch (err: any) {
+      if (preferredPort !== 0 && err?.code === "EADDRINUSE") {
+        await tryListen(0);
+      } else {
+        throw err;
+      }
+    }
     return this.getUrl();
   }
 
@@ -77,6 +90,32 @@ export class HttpBoardServer {
     }
 
     const url = new URL(req.url || "/", `http://${host}`);
+
+    // GUI discovery endpoint (loopback bind only): panel learns port/token/board here.
+    if (url.pathname === "/api/gui-info") {
+      const latest = this.store.getLatestBoard();
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          ok: true,
+          port: this.port,
+          url: this.getUrl(),
+          board: latest ? { id: latest.id, title: latest.title, status: latest.status } : null,
+        }),
+      );
+      return;
+    }
+
+    // Embedded sidebar view: loopback bind already restricts reachability;
+    // exchange embedded=1 for the auth cookie so the Desktop webview can load.
+    if (url.searchParams.get("embedded") === "1") {
+      res.writeHead(302, {
+        Location: url.pathname || "/",
+        "Set-Cookie": `${COOKIE_NAME}=${this.token}; HttpOnly; SameSite=Strict; Path=/`,
+      });
+      res.end();
+      return;
+    }
 
     // Token query -> HttpOnly SameSite=Strict cookie exchange
     const queryToken = url.searchParams.get("token");

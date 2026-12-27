@@ -167,6 +167,20 @@ test("http: token auth and snapshot endpoint", async () => {
     assert.equal(snapRes.status, 200);
     const snap = (await snapRes.json()) as any;
     assert.equal(snap.board.title, "HTTP Test");
+
+    // GUI discovery endpoint: no auth required (loopback bind only)
+    const guiInfoRes = await fetch(`${baseUrl}/api/gui-info`);
+    assert.equal(guiInfoRes.status, 200);
+    const guiInfo = (await guiInfoRes.json()) as any;
+    assert.equal(guiInfo.ok, true);
+    assert.equal(guiInfo.board.title, "HTTP Test");
+    assert.ok(guiInfo.url.includes("token="));
+
+    // Embedded (sidebar) access: ?embedded=1 exchanges for auth cookie
+    const embeddedRes = await fetch(`${baseUrl}/?embedded=1`, { redirect: "manual" });
+    assert.equal(embeddedRes.status, 302);
+    const embeddedCookie = embeddedRes.headers.get("set-cookie");
+    assert.ok(embeddedCookie && embeddedCookie.includes("HttpOnly"));
   } finally {
     await server.stop();
     store.close();

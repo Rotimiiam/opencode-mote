@@ -1,0 +1,25 @@
+id = "opencode-swarm-board"
+name = "Swarm Board"
+version = "0.1.0"
+contract = "1.22"
+description = "Live swarm board side panel for OpenCode."
+entry = "init.js"
+capabilities = ["embeds"]
+
+[[stores]]
+name = "settings"
+scope = "global"
+
+[[settings_search]]
+id = "swarm-board"
+page = "swarm-board"
+title = "Swarm Board"
+description = "Configure the Swarm Board side tab"
+keywords = "swarm board sidebar panel agents"
+
+[[settings_search]]
+id = "swarm-board.sidebarShow"
+page = "swarm-board"
+title = "Show Swarm Board side tab"
+description = "Display the Swarm Board panel in the session side pane"
+keywords = "swarm board sidebar panel"
