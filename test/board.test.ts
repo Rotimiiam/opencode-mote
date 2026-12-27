@@ -130,6 +130,21 @@ test("manager: spawn worker, @mention wakeup, and kill", async () => {
   }
 });
 
+test("store: non-string worktree (V2 ctx object) does not crash", () => {
+  const store = new BoardStore({ directory: "/tmp/swarm-board-test-wt" } as any);
+  try {
+    assert.ok(store.getLatestBoard() === null);
+  } finally {
+    store.close();
+  }
+  const store2 = new BoardStore(undefined as any);
+  try {
+    assert.ok(store2.getLatestBoard() === null);
+  } finally {
+    store2.close();
+  }
+});
+
 test("http: token auth and snapshot endpoint", async () => {
   const store = new BoardStore(":memory:");
   const board = store.getOrCreateBoard("ses_coord", "HTTP Test");

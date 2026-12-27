@@ -52,18 +52,26 @@ export class BoardStore {
   private jsonlPath: string;
   public readonly dbPath: string;
 
-  constructor(worktreeOrDbPath: string, dataDir?: string) {
-    if (worktreeOrDbPath === ":memory:" || worktreeOrDbPath.endsWith(".db")) {
-      this.dbPath = worktreeOrDbPath;
-      if (worktreeOrDbPath !== ":memory:") {
-        fs.mkdirSync(path.dirname(worktreeOrDbPath), { recursive: true });
-        this.jsonlPath = path.join(path.dirname(worktreeOrDbPath), "board.jsonl");
+  constructor(worktreeOrDbPath: any, dataDir?: string) {
+    const resolvedPath: string =
+      typeof worktreeOrDbPath === "string"
+        ? worktreeOrDbPath
+        : typeof worktreeOrDbPath?.directory === "string"
+          ? worktreeOrDbPath.directory
+          : typeof worktreeOrDbPath?.path === "string"
+            ? worktreeOrDbPath.path
+            : process.cwd();
+    if (resolvedPath === ":memory:" || resolvedPath.endsWith(".db")) {
+      this.dbPath = resolvedPath;
+      if (resolvedPath !== ":memory:") {
+        fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+        this.jsonlPath = path.join(path.dirname(resolvedPath), "board.jsonl");
       } else {
         this.jsonlPath = "";
       }
     } else {
       const base = dataDir ?? path.join(os.homedir(), ".opencode-swarm-board");
-      const hash = crypto.createHash("sha256").update(path.resolve(worktreeOrDbPath)).digest("hex").slice(0, 16);
+      const hash = crypto.createHash("sha256").update(path.resolve(resolvedPath)).digest("hex").slice(0, 16);
       const dir = path.join(base, hash);
       fs.mkdirSync(dir, { recursive: true });
       this.dbPath = path.join(dir, "board.db");
