@@ -6,6 +6,50 @@ import { fileURLToPath } from "node:url";
 import { BoardStore } from "./store.js";
 
 const ASSET_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "colony_board");
+// Host-token preloader for the copied Colony board page (dark by default).
+const PRELOAD_JS = `(() => {
+  const root = document.documentElement;
+  const applyDark = () => {
+    root.dataset.theme = 'dark';
+    root.style.colorScheme = 'dark';
+    root.style.setProperty('--background', '#141413');
+    root.style.setProperty('--foreground', '#ededec');
+    root.style.setProperty('--secondary-foreground', '#b5b4b0');
+    root.style.setProperty('--card', '#1d1d1c');
+    root.style.setProperty('--secondary', '#262625');
+    root.style.setProperty('--muted', '#1a1a19');
+    root.style.setProperty('--border', '#2f2f2d');
+    root.style.setProperty('--card-border', '#2f2f2d');
+    root.style.setProperty('--primary', '#4a90e2');
+    root.style.setProperty('--muted-foreground', '#8a8984');
+    root.style.setProperty('--sw-success', '#2cc28c');
+    root.style.setProperty('--sw-warning', '#f0b429');
+    root.style.setProperty('--sw-error', '#e05252');
+  };
+  applyDark();
+  const applyThemeMessage = (data) => {
+    if (!data || data.type !== 'colony:theme') return;
+    if (data.mode === 'light' || data.mode === 'dark') {
+      root.dataset.theme = data.mode;
+      root.style.colorScheme = data.mode;
+    }
+    if (data.tokens && typeof data.tokens === 'object') {
+      for (const [k, v] of Object.entries(data.tokens)) {
+        if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string' && v.trim()) {
+          root.style.setProperty(k, v.trim());
+        }
+      }
+    }
+  };
+  window.addEventListener('opencode:message', (event) => {
+    applyThemeMessage(event && event.detail);
+  });
+  window.addEventListener('message', (event) => {
+    if (event.source !== window.parent && event.source !== window.opener) return;
+    applyThemeMessage(event && event.data);
+  });
+})();`;
+
 const ASSET_MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".js": "application/javascript; charset=utf-8",
@@ -201,6 +245,12 @@ export class HttpBoardServer {
     if (url.pathname === "/api/colony/messages") {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ messages: [], hasMore: false }));
+      return;
+    }
+
+    if (url.pathname === "/preload.js") {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+      res.end(PRELOAD_JS);
       return;
     }
 

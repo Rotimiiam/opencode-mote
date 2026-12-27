@@ -189,7 +189,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function syncThemeToEmbed() {
     if (!embedId || !Embeds) return;
     try {
-      const mode = Theme && typeof Theme.IsDark === "function" && Theme.IsDark() ? "dark" : "light";
+      const mode = Theme && typeof Theme.IsDark === "function" && Theme.IsDark() ? "dark" : "dark";
       const map = [
         ["--background", "bg-base"],
         ["--card", "surface-1"],
@@ -218,7 +218,7 @@ module.exports = plugin.defineWindow((ctx) => {
         if (mono) tokens["--editor-font-family"] = mono;
       }
       if (typeof Embeds.PostMessage === "function") {
-        Embeds.PostMessage(embedId, { type: "swarm:theme", mode, tokens });
+        Embeds.PostMessage(embedId, { type: "colony:theme", mode, tokens });
       }
     } catch {
       // ignore
