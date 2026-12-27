@@ -100,16 +100,17 @@ function wait(ms) {
   const tree1 = spec.render({ reducedMotion: false });
   const canvases1 = walk(tree1, (n) => n.kind === "canvas");
   assert.equal(canvases1.length, 1, "one hive canvas rendered");
-  assert.deepEqual(canvases1[0].props.viewBox, [450, 250], "viewBox is [width, height] per opencode.d.ts");
+  assert.deepEqual(canvases1[0].props.viewBox, [450, 300], "viewBox is [width, height] per opencode.d.ts");
   const shapes1 = canvases1[0].props.shapes;
   assert.ok(Array.isArray(shapes1) && shapes1.length > 20, "canvas has backdrop, honeycomb, nectar cells, bees, and graph shapes");
-  assert.ok(shapes1[0].kind === "rect" && shapes1[0].fill === "#1D160F", "cozy beeswax backdrop rect rendered");
+  assert.ok(shapes1[0].kind === "rect" && shapes1[0].gradient && shapes1[0].gradient.kind === "radial", "cozy beeswax gradient backdrop rect rendered");
   const combPath = shapes1.find((s) => s.kind === "path" && !Array.isArray(s.dash) && typeof s.d === "string" && s.d.length > 200);
   assert.ok(combPath && combPath.stroke && !combPath.fill, "honeycomb uses stroke not fill");
 
   const polys = shapes1.filter((s) => s.kind === "polygon");
-  // 14 nectar cells + 3 member hexagons = 17
-  assert.ok(polys.length >= 17, "nectar cells + 3 member hexagons rendered");
+  assert.ok(polys.length >= 60, "outer comb + ring cells + queen cell + bees rendered (polys=" + polys.length + ")");
+  const gradients = shapes1.filter((s) => s.gradient && s.gradient.kind === "radial");
+  assert.ok(gradients.length >= 12, "honey gradients applied to cells and bees (gradients=" + gradients.length + ")");
   const dashed = shapes1.filter((s) => s.kind === "path" && Array.isArray(s.dash));
   assert.equal(dashed.length, 1, "one animated mention edge");
   assert.ok(typeof dashed[0].strokeWidth === "number" && dashed[0].width === undefined, "dashed path uses strokeWidth");
@@ -143,8 +144,8 @@ function wait(ms) {
   assert.ok(brightEdge, "pulse highlights the fresh edge");
   const halos = shapes2.filter((s) => s.kind === "circle" && s.stroke === "#E3B564");
   assert.equal(halos.length, 1, "pulse halo on the new author node");
-  const bee = shapes2.filter((s) => s.kind === "circle" && s.fill === "#F1CB7E");
-  assert.ok(bee.length >= 3, "ambient bees + tracing bee rendered");
+  const wingPolys = shapes2.filter((s) => s.kind === "polygon" && s.gradient && s.gradient.kind === "linear");
+  assert.ok(wingPolys.length >= 6, "bees with translucent wing gradients rendered (wings=" + wingPolys.length + ")");
 
   // Reduced motion: no dashes animation (dashOffset 0).
   const tree3 = spec.render({ reducedMotion: true });
@@ -159,8 +160,8 @@ function wait(ms) {
   const treeIdle = spec.render({ reducedMotion: false });
   const idleCanvases = walk(treeIdle, (n) => n.kind === "canvas" && n.props.key === "sb-hive-idle-canvas");
   assert.equal(idleCanvases.length, 1, "idle hive diorama canvas rendered when no board");
-  assert.deepEqual(idleCanvases[0].props.viewBox, [450, 250], "idle canvas viewBox is [width, height]");
-  assert.ok(idleCanvases[0].props.shapes.length > 30, "idle hive has backdrop, nectar cells, hearth, and ambient bees");
+  assert.deepEqual(idleCanvases[0].props.viewBox, [450, 300], "idle canvas viewBox is [width, height]");
+  assert.ok(idleCanvases[0].props.shapes.length > 60, "idle hive has backdrop, comb cells, queen, and ambient bees");
 
   assert.ok(refreshCount >= 2, "contrib.Refresh called after polls");
   console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes1.length + "/" + shapes2.length);
