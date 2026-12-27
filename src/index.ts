@@ -379,6 +379,7 @@ export const SWARM_RPC_DEF = {
 let sharedStore: BoardStore | null = null;
 let sharedManager: SwarmManager | null = null;
 let sharedBoardUrl: string | null = null;
+let sharedRuntimePublished = false;
 
 function ensureSharedRuntime(worktreeHint?: string) {
   if (!sharedStore) {
@@ -394,6 +395,17 @@ function ensureSharedRuntime(worktreeHint?: string) {
     } as SessionClient, hint);
   }
   return { store: sharedStore, manager: sharedManager! };
+}
+
+/**
+ * Publishes the live server runtime (created during setup with the real
+ * worktree path and session client) so RPC handlers — which run without
+ * setup context — read the same board DB the tools write to.
+ */
+function publishSharedRuntime(store: BoardStore, manager: SwarmManager) {
+  sharedStore = store;
+  sharedManager = manager;
+  sharedRuntimePublished = true;
 }
 
 const rpcHandlers = {
@@ -524,6 +536,7 @@ async function setupV2(ctx: any) {
   const client: SessionClient =
     createV2SessionClient(ctx, worktree) ?? (ctx?.client as SessionClient | undefined) ?? stubClient;
   const manager = new SwarmManager(store, client, worktree, config);
+  publishSharedRuntime(store, manager);
   const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
   let boardUrl: string | null = null;
   try {
