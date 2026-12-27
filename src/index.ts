@@ -281,6 +281,20 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
       }
     },
 
+    "chat.headers": async (
+      input: { sessionID?: string; agent?: string },
+      output: { headers: Record<string, string> },
+    ) => {
+      if (!output.headers) output.headers = {};
+      const sessionId = input?.sessionID;
+      if (sessionId) output.headers["X-Session-Id"] = String(sessionId);
+      const role = normalizeRole(input?.agent);
+      if (role) output.headers["X-Swarm-Agent"] = role;
+      if (process.env.OPENCODE_SWARM_FREE_ONLY === "1") {
+        output.headers["X-Swarm-Free-Only"] = "1";
+      }
+    },
+
     "tool.execute.after": async (input: { tool: string; sessionID: string }) => {
       if (input.tool.startsWith("board_") || input.tool.startsWith("swarm_")) return;
       manager.onToolActivity(input.sessionID, input.tool);
@@ -312,4 +326,294 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
 }
 
 export const server = swarmBoardPlugin;
-export default swarmBoardPlugin;
+
+const KNOWN_ROLES = new Set([
+  "explorer",
+  "librarian",
+  "fixer",
+  "designer",
+  "observer",
+  "oracle",
+  "reviewer",
+  "orchestrator",
+  "council",
+]);
+
+function normalizeRole(agentName: unknown): string | null {
+  if (!agentName || typeof agentName !== "string") return null;
+  const cleaned = agentName.trim().toLowerCase().replace(/^@/, "");
+  if (cleaned === "swarm") return "orchestrator";
+  if (KNOWN_ROLES.has(cleaned)) return cleaned;
+  for (const role of KNOWN_ROLES) {
+    if (cleaned.includes(role)) return role;
+  }
+  return null;
+}
+
+const KIND_ENUM = ["brief", "progress", "handoff", "question", "verdict", "done", "alert", "system"];
+
+async function setupV2(ctx: any) {
+  const registrations: Array<{ dispose?: () => void }> = [];
+  const sessionAgents = new Map<string, string>();
+  const worktree: string = ctx?.worktree || ctx?.directory || process.cwd();
+  const config: SwarmBoardConfig = {};
+  const store = new BoardStore(worktree, config.dataDir);
+  const stubClient: SessionClient = {
+    session: {
+      async create() {
+        throw new Error("swarm_add requires a session client (available on V1 server runtime)");
+      },
+    },
+  };
+  const client: SessionClient = ctx?.client ?? stubClient;
+  const manager = new SwarmManager(store, client, worktree, config);
+  const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
+  let boardUrl: string | null = null;
+  try {
+    boardUrl = await httpServer.start(0);
+  } catch {
+    boardUrl = null;
+  }
+
+  const runTool = async (name: string, input: any, tctx: any): Promise<string> => {
+    const sessionId = String(tctx?.sessionID ?? tctx?.sessionId ?? input?.sessionID ?? "");
+    if (!sessionId) throw new Error(`Tool ${name} requires a sessionID in context.`);
+    switch (name) {
+      case "swarm_start": {
+        const { board } = manager.ensureBoard(sessionId, input?.title, input?.objective);
+        return JSON.stringify({ boardId: board.id, title: board.title, objective: board.objective, url: boardUrl }, null, 2);
+      }
+      case "swarm_add": {
+        const { board } = manager.ensureBoard(sessionId);
+        const { member, post } = await manager.spawnWorker({
+          boardId: board.id,
+          coordinatorSessionId: board.coordinatorSessionId,
+          name: input.name,
+          role: input.role ?? "worker",
+          brief: input.brief,
+          workspaceMode: input.workspace,
+          model:
+            input.providerID && input.modelID
+              ? { providerID: input.providerID, modelID: input.modelID }
+              : undefined,
+        });
+        return JSON.stringify(
+          { member: { name: member.name, role: member.role, sessionId: member.sessionId, state: member.state }, briefPostSeq: post.boardSeq, url: boardUrl },
+          null,
+          2,
+        );
+      }
+      case "swarm_status": {
+        const { board } = manager.ensureBoard(sessionId);
+        return JSON.stringify({ url: boardUrl, ...store.getSnapshot(board.id, input?.limit ?? 20) }, null, 2);
+      }
+      case "swarm_kill": {
+        const { board } = manager.ensureBoard(sessionId);
+        const member = await manager.killWorker(board.id, input.name);
+        return JSON.stringify({ killed: member.name, state: member.state }, null, 2);
+      }
+      case "board_post": {
+        const { post, woken } = await manager.postAndNotify({
+          sessionId,
+          body: input.body,
+          kind: input.kind,
+          channel: input.channel,
+        });
+        return JSON.stringify({ seq: post.boardSeq, channel: post.channel, author: post.authorName, mentions: post.mentions, woken }, null, 2);
+      }
+      case "board_read": {
+        const { board } = manager.ensureBoard(sessionId);
+        return JSON.stringify(store.readPosts({ boardId: board.id, since: input?.since, limit: input?.limit, channel: input?.channel, seqs: input?.seqs }), null, 2);
+      }
+      case "board_claim": {
+        const { board, member } = manager.ensureBoard(sessionId);
+        if (input.action === "list") return JSON.stringify({ claims: store.listClaims(board.id) }, null, 2);
+        if (!input.glob) throw new Error("glob is required for claim/release.");
+        if (input.action === "claim") {
+          return JSON.stringify({ claimed: store.claimGlob(board.id, input.glob, member.name, sessionId) }, null, 2);
+        }
+        return JSON.stringify({ released: store.releaseGlob(board.id, input.glob, member.name), glob: input.glob }, null, 2);
+      }
+      case "board_task": {
+        const { board, member } = manager.ensureBoard(sessionId);
+        if (input.action === "list") return JSON.stringify({ tasks: store.listTasks(board.id) }, null, 2);
+        if (input.action === "create") {
+          if (!input.label) throw new Error("label is required for create.");
+          return JSON.stringify({ task: store.createTask(board.id, input.label, input.assignee ?? null) }, null, 2);
+        }
+        if (!input.seq) throw new Error("seq is required for update.");
+        return JSON.stringify(
+          {
+            task: store.updateTask({
+              boardId: board.id,
+              seq: input.seq,
+              status: input.status,
+              assigneeName: input.assignee,
+              actorRole: member.role,
+              actorSessionId: sessionId,
+            }),
+          },
+          null,
+          2,
+        );
+      }
+      default:
+        throw new Error(`Unknown tool: ${name}`);
+    }
+  };
+
+  const toolDefs: Array<{ name: string; description: string; input: Record<string, any> }> = [
+    {
+      name: "swarm_start",
+      description: "Initialize or update the swarm board for the current session.",
+      input: { type: "object", properties: { title: { type: "string" }, objective: { type: "string" } } },
+    },
+    {
+      name: "swarm_add",
+      description: "Spawn a persistent swarm worker session with a roster name, role, and brief.",
+      input: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          role: { type: "string", default: "worker" },
+          brief: { type: "string" },
+          workspace: { type: "string", enum: ["inherit", "share", "branch"] },
+          providerID: { type: "string" },
+          modelID: { type: "string" },
+        },
+        required: ["name", "brief"],
+      },
+    },
+    {
+      name: "swarm_status",
+      description: "Show current swarm board status, members, tasks, recent posts, and HTTP board URL.",
+      input: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
+    },
+    {
+      name: "swarm_kill",
+      description: "Terminate a swarm worker session and clean up its isolated workspace.",
+      input: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+    },
+    {
+      name: "board_post",
+      description: "Post to the shared swarm board; @mentions wake workers.",
+      input: {
+        type: "object",
+        properties: {
+          body: { type: "string" },
+          kind: { type: "string", enum: KIND_ENUM },
+          channel: { type: "string" },
+        },
+        required: ["body"],
+      },
+    },
+    {
+      name: "board_read",
+      description: "Read posts from the shared swarm board (48 KiB cap).",
+      input: {
+        type: "object",
+        properties: {
+          since: { type: "integer", minimum: 0 },
+          limit: { type: "integer", minimum: 1, maximum: 200 },
+          channel: { type: "string" },
+          seqs: { type: "array", items: { type: "integer", minimum: 1 } },
+        },
+      },
+    },
+    {
+      name: "board_claim",
+      description: "Claim or release an advisory file-glob write scope.",
+      input: {
+        type: "object",
+        properties: { action: { type: "string", enum: ["claim", "release", "list"] }, glob: { type: "string" } },
+        required: ["action"],
+      },
+    },
+    {
+      name: "board_task",
+      description: "Create, assign, list, or update board tasks (closing requires verifier/reviewer).",
+      input: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["create", "update", "list"] },
+          label: { type: "string" },
+          seq: { type: "integer", minimum: 1 },
+          assignee: { type: "string" },
+          status: { type: "string", enum: ["open", "assigned", "done", "blocked"] },
+        },
+        required: ["action"],
+      },
+    },
+  ];
+
+  if (ctx?.tool?.transform) {
+    registrations.push(
+      await ctx.tool.transform((editor: any) => {
+        for (const def of toolDefs) {
+          editor.add({
+            name: def.name,
+            description: def.description,
+            input: def.input,
+            options: { codemode: false },
+            execute: async (input: any, tctx: any) => ({ content: await runTool(def.name, input, tctx) }),
+          });
+        }
+      }),
+    );
+  }
+
+  if (ctx?.session?.hook) {
+    registrations.push(
+      await ctx.session.hook("context", async (event: any) => {
+        const sid = event?.sessionID;
+        const agent = event?.agent;
+        if (sid && typeof agent === "string" && agent.trim()) {
+          sessionAgents.set(String(sid), agent.trim());
+          if (sessionAgents.size > 2000) {
+            const firstKey = sessionAgents.keys().next().value;
+            if (firstKey !== undefined) sessionAgents.delete(firstKey);
+          }
+        }
+      }),
+    );
+    registrations.push(
+      await ctx.session.hook("model.request", async (event: any) => {
+        if (!event?.headers) return;
+        const providerID = String(event?.model?.providerID || "").toLowerCase();
+        if (providerID && providerID !== "brain") return;
+        const sid = event?.sessionID;
+        if (sid) event.headers["X-Session-Id"] = String(sid);
+        const rawAgent = (sid && sessionAgents.get(String(sid))) || event?.agent;
+        const role = normalizeRole(rawAgent);
+        if (role) event.headers["X-Swarm-Agent"] = role;
+        if (process.env.OPENCODE_SWARM_FREE_ONLY === "1") {
+          event.headers["X-Swarm-Free-Only"] = "1";
+        }
+      }),
+    );
+  }
+
+  return () => {
+    for (const reg of registrations) {
+      try {
+        reg?.dispose?.();
+      } catch {
+        // ignore cleanup errors
+      }
+    }
+    void httpServer.stop();
+    try {
+      store.close();
+    } catch {
+      // ignore
+    }
+  };
+}
+
+const plugin = {
+  id: "opencode-swarm-board",
+  setup: (context: any) => setupV2(context),
+  server: (input: any, options: any) => swarmBoardPlugin(input, options),
+};
+
+export default plugin;
