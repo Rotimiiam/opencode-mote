@@ -186,3 +186,62 @@ test("http: token auth and snapshot endpoint", async () => {
     store.close();
   }
 });
+
+test("manager: forwards OpenCode agent name for role and explicit override", async () => {
+  const store = new BoardStore(":memory:");
+  const createdBodies: Array<{ title?: string; agent?: string }> = [];
+  const promptAgents: Array<string | undefined> = [];
+  let seq = 1;
+
+  const mockClient: SessionClient = {
+    session: {
+      async create(input) {
+        createdBodies.push({ title: input.body?.title, agent: input.body?.agent });
+        return { data: { id: `ses_agent_${seq++}` } };
+      },
+      async promptAsync(input) {
+        promptAgents.push(input.body.agent);
+      },
+    },
+  };
+
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Agents Demo");
+
+    // Non-worker role defaults agent to role.
+    await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "fix1",
+      role: "fixer",
+      brief: "Fix the bug",
+    });
+    // Explicit agent override wins over role.
+    await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "scout1",
+      role: "worker",
+      agent: "explore",
+      brief: "Explore the codebase",
+    });
+    // Plain worker without override omits agent.
+    await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "gen1",
+      role: "worker",
+      brief: "General task",
+    });
+
+    assert.equal(createdBodies[0].agent, "fixer");
+    assert.equal(createdBodies[1].agent, "explore");
+    assert.equal(createdBodies[2].agent, undefined);
+    assert.equal(promptAgents[0], "fixer");
+    assert.equal(promptAgents[1], undefined);
+    assert.equal(promptAgents[2], undefined);
+  } finally {
+    store.close();
+  }
+});

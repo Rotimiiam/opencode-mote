@@ -288,8 +288,8 @@ module.exports = plugin.defineWindow((ctx) => {
     /** @type {any[]} */
     const shapes = [];
 
-    // 1. Honeycomb tiling.
-    shapes.push({ kind: "path", d: honeycombPath(), fill: C.hiveBg, fillRule: "nonzero" });
+    // 1. Honeycomb tiling (faint hex borders, not a solid fill).
+    shapes.push({ kind: "path", d: honeycombPath(), stroke: C.edgeIdle, strokeWidth: 0.7 });
 
     // 2. Structural spokes coordinator -> every member (faint).
     const coord = pos.get("coordinator");
@@ -313,7 +313,7 @@ module.exports = plugin.defineWindow((ctx) => {
         kind: "path",
         d: g.d,
         stroke: bright ? C.edgeBright : C.edge,
-        width: Number(Math.min(2.8, 1 + count * 0.45).toFixed(2)),
+        strokeWidth: Number(Math.min(2.8, 1 + count * 0.45).toFixed(2)),
         dash: [3.5, 7],
         dashOffset: animate ? -(phase + (i % 5) * 2.1) : 0,
         cap: "round",
@@ -430,7 +430,7 @@ module.exports = plugin.defineWindow((ctx) => {
           key: "sb-hive-canvas",
           w: "full",
           h: HIVE_H,
-          viewBox: [0, 0, HIVE_W, HIVE_H],
+          viewBox: [HIVE_W, HIVE_H],
           shapes,
           role: "img",
           label: "Swarm hive graph: " + members.map((m) => m.name + " (" + m.state + ")").join(", "),
@@ -498,7 +498,7 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         ]),
       );
-    } else if (!snap || snap.empty) {
+    } else if (!snap || snap.empty || (!snap.board && !(Array.isArray(snap.members) && snap.members.length))) {
       children.push(
         ui.col({ key: "sb-empty", gap: 4, mt: 8 }, [
           ui.text("No active board", { key: "sb-empty-title", size: 13, weight: 650, color: "text-strong" }),

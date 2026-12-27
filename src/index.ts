@@ -77,7 +77,8 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
           "Spawn a persistent swarm worker session with a roster name, role, and brief. Workers sleep at zero tokens when idle and wake automatically on @name or @all board mentions.",
         args: {
           name: z.string().describe("Lowercase roster name (1-24 chars: a-z, 0-9, -, _)"),
-          role: z.string().default("worker").describe("Worker role (e.g. worker, verifier, reviewer, explorer)"),
+          role: z.string().default("worker").describe("Worker role / OpenCode agent name (e.g. fixer, explorer, explore, designer, oracle, librarian, reviewer, verifier, worker)"),
+          agent: z.string().optional().describe("Optional explicit OpenCode agent name to run as (defaults to role when role is not 'worker')"),
           brief: z.string().min(1).describe("Assignment: what the worker owns and what done looks like"),
           workspace: z
             .enum(["inherit", "share", "branch"])
@@ -90,6 +91,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
           args: {
             name: string;
             role?: string;
+            agent?: string;
             brief: string;
             workspace?: "inherit" | "share" | "branch";
             providerID?: string;
@@ -105,6 +107,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
             coordinatorSessionId: board.coordinatorSessionId,
             name: args.name,
             role: args.role ?? "worker",
+            agent: args.agent,
             brief: args.brief,
             workspaceMode: args.workspace,
             model,
@@ -376,13 +379,18 @@ export const SWARM_RPC_DEF = {
   },
 };
 
+interface SharedRuntime {
+  store: BoardStore;
+  manager: SwarmManager;
+}
+
+const sharedRuntimes: SharedRuntime[] = [];
 let sharedStore: BoardStore | null = null;
 let sharedManager: SwarmManager | null = null;
 let sharedBoardUrl: string | null = null;
-let sharedRuntimePublished = false;
 
-function ensureSharedRuntime(worktreeHint?: string) {
-  if (!sharedStore) {
+function ensureSharedRuntime(worktreeHint?: string): SharedRuntime {
+  if (sharedRuntimes.length === 0 && !sharedStore) {
     const hint =
       typeof worktreeHint === "string" && worktreeHint ? worktreeHint : process.cwd();
     sharedStore = new BoardStore(hint);
@@ -393,39 +401,83 @@ function ensureSharedRuntime(worktreeHint?: string) {
         },
       },
     } as SessionClient, hint);
+    sharedRuntimes.push({ store: sharedStore, manager: sharedManager });
   }
-  return { store: sharedStore, manager: sharedManager! };
+  if (sharedRuntimes.length === 0 && sharedStore && sharedManager) {
+    sharedRuntimes.push({ store: sharedStore, manager: sharedManager });
+  }
+  return sharedRuntimes[sharedRuntimes.length - 1]!;
 }
 
 /**
- * Publishes the live server runtime (created during setup with the real
+ * Picks the runtime that owns the most recently updated board (preferring
+ * an active board), so an empty location booting later never shadows a
+ * populated board DB.
+ */
+function pickBestRuntime(): { store: BoardStore; manager: SwarmManager; boardId: string | null } {
+  ensureSharedRuntime();
+  let best: { store: BoardStore; manager: SwarmManager; boardId: string; updatedAt: number; active: boolean } | null =
+    null;
+  for (const rt of sharedRuntimes) {
+    try {
+      const activeId = rt.manager.getActiveBoardId();
+      const board = activeId ? rt.store.getBoard(activeId) : rt.store.getLatestBoard();
+      if (!board) continue;
+      const isActive = Boolean(activeId && board.id === activeId);
+      if (
+        !best ||
+        (isActive && !best.active) ||
+        (isActive === best.active && board.updatedAt > best.updatedAt)
+      ) {
+        best = {
+          store: rt.store,
+          manager: rt.manager,
+          boardId: board.id,
+          updatedAt: board.updatedAt ?? 0,
+          active: isActive,
+        };
+      }
+    } catch {
+      // skip unreadable runtime
+    }
+  }
+  if (best) {
+    return { store: best.store, manager: best.manager, boardId: best.boardId };
+  }
+  const fallback = sharedRuntimes[0]!;
+  return { store: fallback.store, manager: fallback.manager, boardId: null };
+}
+
+/**
+ * Publishes a live server runtime (created during setup with the real
  * worktree path and session client) so RPC handlers — which run without
- * setup context — read the same board DB the tools write to.
+ * setup context — can find the populated board DB across all booted locations.
  */
 function publishSharedRuntime(store: BoardStore, manager: SwarmManager) {
+  if (!sharedRuntimes.some((r) => r.store === store && r.manager === manager)) {
+    sharedRuntimes.push({ store, manager });
+  }
   sharedStore = store;
   sharedManager = manager;
-  sharedRuntimePublished = true;
 }
 
 const rpcHandlers = {
   getSnapshot: async (_input: unknown) => {
     try {
-      const { store, manager } = ensureSharedRuntime();
-      const boardId = manager.getActiveBoardId() ?? store.getLatestBoard()?.id;
+      const { store, boardId } = pickBestRuntime();
       if (!boardId) {
-        return { board: null, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+        return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
       }
       const snap = store.getSnapshot(boardId, 50);
       return { ...(snap ?? {}), boardUrl: sharedBoardUrl ?? "" };
     } catch {
-      return { board: null, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+      return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
     }
   },
   getBoardInfo: async (_input: unknown) => {
     try {
-      const { store } = ensureSharedRuntime();
-      const latest = store.getLatestBoard();
+      const { store, boardId } = pickBestRuntime();
+      const latest = boardId ? store.getBoard(boardId) : store.getLatestBoard();
       return {
         url: sharedBoardUrl ?? "",
         token: "",
@@ -492,6 +544,7 @@ function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | n
         const created = await s.create({
           ...(body.parentID ? { parentID: body.parentID } : {}),
           ...(body.title ? { title: body.title } : {}),
+          ...(body.agent ? { agent: body.agent } : {}),
           location: { directory: input?.query?.directory ?? fallbackDir },
           ...(body.model
             ? { model: { providerID: body.model.providerID, id: body.model.modelID } }
@@ -506,6 +559,7 @@ function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | n
         return s.prompt({
           sessionID: input.path.id,
           text: textPart?.text ?? "",
+          ...(input?.body?.agent ? { agent: input.body.agent } : {}),
           delivery: "queue",
         });
       },
@@ -572,6 +626,7 @@ async function setupV2(ctx: any) {
           coordinatorSessionId: board.coordinatorSessionId,
           name: input.name,
           role: input.role ?? "worker",
+          agent: input.agent,
           brief: input.brief,
           workspaceMode: input.workspace,
           model:
@@ -658,6 +713,7 @@ async function setupV2(ctx: any) {
         properties: {
           name: { type: "string" },
           role: { type: "string", default: "worker" },
+          agent: { type: "string" },
           brief: { type: "string" },
           workspace: { type: "string", enum: ["inherit", "share", "branch"] },
           providerID: { type: "string" },

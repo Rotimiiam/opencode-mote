@@ -100,13 +100,16 @@ function wait(ms) {
   const tree1 = spec.render({ reducedMotion: false });
   const canvases1 = walk(tree1, (n) => n.kind === "canvas");
   assert.equal(canvases1.length, 1, "one hive canvas rendered");
+  assert.deepEqual(canvases1[0].props.viewBox, [450, 250], "viewBox is [width, height] per opencode.d.ts");
   const shapes1 = canvases1[0].props.shapes;
   assert.ok(Array.isArray(shapes1) && shapes1.length > 5, "canvas has shapes");
+  assert.ok(shapes1[0].kind === "path" && shapes1[0].stroke && !shapes1[0].fill, "honeycomb uses stroke not fill");
 
   const polys = shapes1.filter((s) => s.kind === "polygon");
   assert.equal(polys.length, 3, "3 member hexagons (coordinator + 2)");
   const dashed = shapes1.filter((s) => s.kind === "path" && Array.isArray(s.dash));
   assert.equal(dashed.length, 1, "one animated mention edge");
+  assert.ok(typeof dashed[0].strokeWidth === "number" && dashed[0].width === undefined, "dashed path uses strokeWidth");
   assert.ok(dashed[0].dashOffset < 0, "dashOffset is negative (flowing)");
 
   // New post arrives -> pulse + bee dot on second render.

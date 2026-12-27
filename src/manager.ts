@@ -15,6 +15,7 @@ export interface SessionClient {
       body?: {
         parentID?: string;
         title?: string;
+        agent?: string;
         model?: { providerID: string; modelID: string };
       };
       query?: { directory?: string };
@@ -24,12 +25,12 @@ export interface SessionClient {
     }>;
     promptAsync?(input: {
       path: { id: string };
-      body: { parts: Array<{ type: "text"; text: string }>; model?: ModelRef; system?: string };
+      body: { parts: Array<{ type: "text"; text: string }>; agent?: string; model?: ModelRef; system?: string };
       query?: { directory?: string };
     }): Promise<unknown>;
     prompt?(input: {
       path: { id: string };
-      body: { parts: Array<{ type: "text"; text: string }>; model?: ModelRef; system?: string };
+      body: { parts: Array<{ type: "text"; text: string }>; agent?: string; model?: ModelRef; system?: string };
       query?: { directory?: string };
     }): Promise<unknown>;
     abort?(input: { path: { id: string }; query?: { directory?: string } }): Promise<unknown>;
@@ -41,6 +42,8 @@ export interface SpawnWorkerInput {
   coordinatorSessionId: string;
   name: string;
   role: string;
+  /** Optional explicit OpenCode agent name (defaults to role when role is not "worker"). */
+  agent?: string;
   brief: string;
   workspaceMode?: WorkspaceMode;
   model?: ModelRef;
@@ -89,11 +92,13 @@ export class SwarmManager {
     }
 
     const model = input.model ?? this.config.roleModels?.[input.role] ?? this.config.defaultModel;
+    const explicitAgent = input.agent?.trim() || (input.role && input.role !== "worker" ? input.role.trim() : undefined);
 
     const created = await this.client.session.create({
       body: {
         parentID: input.coordinatorSessionId,
         title: `swarm:${input.name} (${input.role})`,
+        ...(explicitAgent ? { agent: explicitAgent } : {}),
         ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}),
       },
       query: { directory: workspaceDir },
@@ -252,11 +257,13 @@ export class SwarmManager {
       member.modelProvider && member.modelId
         ? { providerID: member.modelProvider, modelID: member.modelId }
         : undefined;
+    const agent = member.role && member.role !== "worker" && member.role !== "coordinator" ? member.role : undefined;
 
     const payload = {
       path: { id: member.sessionId },
       body: {
         parts: [{ type: "text" as const, text: promptText }],
+        ...(agent ? { agent } : {}),
         ...(model ? { model } : {}),
       },
       query: { directory: member.workspaceDir ?? this.worktree },
