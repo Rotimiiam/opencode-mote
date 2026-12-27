@@ -1,0 +1,155 @@
+// Smoke test for the native Psychoscript panel (gui/init.js).
+// Stubs @opencode/plugin and @opencode/ui, drives one poll + render cycle,
+// then posts a new board message and checks the hive graph animates.
+"use strict";
+
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const path = require("node:path");
+
+const calls = { canvas: [] };
+
+function node(kind, props, children) {
+  return { kind, props: props || {}, children: children || [] };
+}
+
+const fakeUi = {
+  text: (text, props) => node("text", props || {}, [text]),
+  row: (props, children) => node("row", props, children),
+  col: (props, children) => node("col", props, children),
+  box: (props, children) => node("box", props, children),
+  button: (props) => node("button", props),
+  loader: (props) => node("loader", props),
+  canvas: (props, children) => {
+    calls.canvas.push(props);
+    return node("canvas", props, children);
+  },
+};
+
+const origLoad = Module._load;
+Module._load = function (request) {
+  if (request === "@opencode/plugin") {
+    return { defineWindow: (fn) => fn };
+  }
+  if (request === "@opencode/ui") return fakeUi;
+  return origLoad.apply(this, arguments);
+};
+
+const setup = require(path.join(__dirname, "..", "gui", "init.js"));
+
+function walk(n, pred, out) {
+  out = out || [];
+  if (!n || typeof n !== "object") return out;
+  if (pred(n)) out.push(n);
+  for (const c of n.children || []) walk(c, pred, out);
+  return out;
+}
+
+const baseMembers = [
+  { name: "coordinator", role: "coordinator", state: "working", activity: "planning" },
+  { name: "alice", role: "worker", state: "working" },
+  { name: "bob", role: "verifier", state: "waiting" },
+];
+
+let snapshot = {
+  board: { id: "b1", title: "Hive test", objective: "Build the hive", status: "active" },
+  members: baseMembers,
+  posts: [
+    { boardSeq: 1, authorName: "coordinator", mentions: ["alice"], kind: "brief", body: "@alice start on the graph", createdAt: 1750000000000 },
+  ],
+  tasks: [{ seq: 1, label: "Build graph", assigneeName: "alice", status: "assigned" }],
+  claims: [],
+  graph: [{ from: "coordinator", to: "alice", count: 1 }],
+  boardUrl: "http://127.0.0.1:6199/",
+};
+
+let refreshCount = 0;
+let spec = null;
+
+const ctx = {
+  GetService(name) {
+    if (name === "Server") {
+      return {
+        RpcAsync: async () => ({ ok: true, json: snapshot }),
+      };
+    }
+    if (name === "System") return { OpenExternal() {} };
+    if (name === "Store") return { Value: () => ({ Get: () => ({ sidebarShow: true }) }) };
+    return {};
+  },
+  AddPanel(s) {
+    spec = s;
+    return {
+      Refresh() {
+        refreshCount += 1;
+      },
+    };
+  },
+  Disposing: { Connect() {} },
+};
+
+setup(ctx);
+assert.ok(spec, "AddPanel was called");
+
+function wait(ms) {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+(async () => {
+  await wait(60); // initial poll
+  const tree1 = spec.render({ reducedMotion: false });
+  const canvases1 = walk(tree1, (n) => n.kind === "canvas");
+  assert.equal(canvases1.length, 1, "one hive canvas rendered");
+  const shapes1 = canvases1[0].props.shapes;
+  assert.ok(Array.isArray(shapes1) && shapes1.length > 5, "canvas has shapes");
+
+  const polys = shapes1.filter((s) => s.kind === "polygon");
+  assert.equal(polys.length, 3, "3 member hexagons (coordinator + 2)");
+  const dashed = shapes1.filter((s) => s.kind === "path" && Array.isArray(s.dash));
+  assert.equal(dashed.length, 1, "one animated mention edge");
+  assert.ok(dashed[0].dashOffset < 0, "dashOffset is negative (flowing)");
+
+  // New post arrives -> pulse + bee dot on second render.
+  snapshot = {
+    ...snapshot,
+    posts: [
+      ...snapshot.posts,
+      { boardSeq: 2, authorName: "alice", mentions: ["bob"], kind: "handoff", body: "@bob verify the graph", createdAt: 1750000001000 },
+    ],
+    graph: [
+      ...snapshot.graph,
+      { from: "alice", to: "bob", count: 1 },
+    ],
+  };
+  const btn = walk(tree1, (n) => n.kind === "button" && n.props.key === "sb-refresh")[0];
+  assert.ok(btn, "refresh button present");
+  btn.props.onPress();
+  await wait(60);
+
+  calls.canvas.length = 0;
+  const tree2 = spec.render({ reducedMotion: false });
+  const canvases2 = walk(tree2, (n) => n.kind === "canvas");
+  assert.equal(canvases2.length, 1);
+  const shapes2 = canvases2[0].props.shapes;
+  const dashed2 = shapes2.filter((s) => s.kind === "path" && Array.isArray(s.dash));
+  assert.equal(dashed2.length, 2, "two animated mention edges after second post");
+  const brightEdge = dashed2.some((s) => s.stroke === "#E3B564");
+  assert.ok(brightEdge, "pulse highlights the fresh edge");
+  const halos = shapes2.filter((s) => s.kind === "circle" && s.stroke === "#E3B564");
+  assert.equal(halos.length, 1, "pulse halo on the new author node");
+  const bee = shapes2.filter((s) => s.kind === "circle" && s.fill === "#F1CB7E");
+  assert.equal(bee.length, 1, "bee dot tracing the new edge");
+
+  // Reduced motion: no dashes animation (dashOffset 0) and no bee dot.
+  const tree3 = spec.render({ reducedMotion: true });
+  const shapes3 = walk(tree3, (n) => n.kind === "canvas")[0].props.shapes;
+  const d3 = shapes3.filter((s) => s.kind === "path" && Array.isArray(s.dash));
+  assert.ok(d3.every((s) => s.dashOffset === 0), "reduced motion freezes dashes");
+
+  assert.ok(refreshCount >= 2, "contrib.Refresh called after polls");
+  console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes1.length + "/" + shapes2.length);
+  process.exit(0);
+})().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});
