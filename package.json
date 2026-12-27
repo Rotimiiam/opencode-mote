@@ -1,7 +1,7 @@
 {
   "name": "opencode-swarm-board",
-  "version": "0.3.0",
-  "description": "Standalone Antigravity-Swarm-style multi-agent plugin for OpenCode with persistent workers, shared SQLite board, @mention wakeups, and localhost HTTP UI.",
+  "version": "0.4.0",
+  "description": "Standalone Antigravity-Swarm-style board plugin for OpenCode with Colony-style embedded board panel",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -17,7 +17,8 @@
     "gui",
     "README.md",
     "DESIGN.md",
-    "LICENSE"
+    "LICENSE",
+    "assets"
   ],
   "scripts": {
     "build": "tsc",

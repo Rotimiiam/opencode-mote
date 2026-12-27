@@ -1,6 +1,6 @@
 id = "opencode-swarm-board"
 name = "Swarm Board"
-version = "0.3.0"
+version = "0.4.0"
 contract = "1.22"
 description = "Live swarm board side panel for OpenCode."
 entry = "init.js"

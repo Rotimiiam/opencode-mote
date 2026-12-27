@@ -24,6 +24,9 @@ const fakeUi = {
     calls.canvas.push(props);
     return node("canvas", props, children);
   },
+  embed: (props) => node("embed", props),
+  divider: (props) => node("divider", props),
+  badge: (props) => node("badge", props),
 };
 
 const origLoad = Module._load;
@@ -66,6 +69,18 @@ let snapshot = {
 let refreshCount = 0;
 let spec = null;
 
+let embedState = { status: "ready", loading: false, url: "http://127.0.0.1:6199/" };
+let embedClosed = 0;
+const EmbedsMock = {
+  Available: () => true,
+  CreateAsync: async () => "embed-42",
+  State: () => embedState,
+  Navigate() {},
+  Close() { embedClosed += 1; },
+  PostMessage() {},
+  Changed: { Connect() {} },
+};
+
 const ctx = {
   GetService(name) {
     if (name === "Server") {
@@ -75,6 +90,10 @@ const ctx = {
     }
     if (name === "System") return { OpenExternal() {} };
     if (name === "Store") return { Value: () => ({ Get: () => ({ sidebarShow: true }) }) };
+    if (name === "Embeds") return EmbedsMock;
+    if (name === "Browser") return { Engine: () => ({ state: "ok" }), Prepare() {} };
+    if (name === "Theme") return { IsDark: () => true, Resolve: () => "#000", Font: () => "sans" };
+    if (name === "Layout") return { SideWidth: () => 480, ResizeSide() {} };
     return {};
   },
   AddPanel(s) {
@@ -97,6 +116,19 @@ function wait(ms) {
 
 (async () => {
   await wait(60); // initial poll
+  const loadingTree = spec.render({ reducedMotion: false }); // triggers embed creation
+  const loadingText = walk(loadingTree, (n) => n.kind === "text" && String(n.children && n.children[0]).includes("Loading Swarm Board"));
+  assert.equal(loadingText.length, 1, "loading state shown while embed starts");
+  await wait(20);
+  const embedTree = spec.render({ reducedMotion: false });
+  const embedded = walk(embedTree, (n) => n.kind === "embed");
+  assert.equal(embedded.length, 1, "Colony-style embedded board view rendered");
+  assert.equal(embedded[0].props.embed, "embed-42", "embed id wired");
+  assert.ok(walk(embedTree, (n) => n.kind === "button" && n.props.key === "swarm-view-toggle").length === 1, "Web/Native toggle present");
+
+  // Switch to native fallback view for the rest of the assertions.
+  const toggle = walk(embedTree, (n) => n.kind === "button" && n.props.key === "swarm-view-toggle")[0];
+  toggle.props.onPress();
   const tree1 = spec.render({ reducedMotion: false });
   const canvases1 = walk(tree1, (n) => n.kind === "canvas");
   assert.equal(canvases1.length, 1, "one hive canvas rendered");

@@ -41,6 +41,30 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {
     Store = null;
   }
+  let Embeds = null;
+  let Browser = null;
+  let Theme = null;
+  let Tabs = null;
+  try {
+    Embeds = ctx.GetService("Embeds");
+  } catch {
+    Embeds = null;
+  }
+  try {
+    Browser = ctx.GetService("Browser");
+  } catch {
+    Browser = null;
+  }
+  try {
+    Theme = ctx.GetService("Theme");
+  } catch {
+    Theme = null;
+  }
+  try {
+    Tabs = ctx.GetService("Tabs");
+  } catch {
+    Tabs = null;
+  }
 
   const settingsStore = Store ? Store.Value("settings", { sidebarShow: true }) : null;
 
@@ -64,6 +88,289 @@ module.exports = plugin.defineWindow((ctx) => {
   let lastSeq = 0;
   /** @type {{ author: string, target: string | null, start: number, until: number } | null} */
   let pulse = null;
+
+  // ---- Embedded web board state (Colony-style side panel) ----
+  /** @type {string | null} */
+  let embedId = null;
+  let creating = false;
+  let createGen = 0;
+  let lastNavUrl = "";
+  let reloadNonce = 0;
+  let preferNative = false;
+  let expanded = false;
+  let savedSideWidth = 480;
+  /** @type {string | null} */
+  let embedError = null;
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let coldStartTimer = null;
+  let coldStartRetried = false;
+
+  function notifyPanelChanged() {
+    if (contrib && typeof contrib.Refresh === "function") {
+      try {
+        contrib.Refresh();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  function clearColdStartTimer() {
+    if (coldStartTimer) {
+      clearTimeout(coldStartTimer);
+      coldStartTimer = null;
+    }
+  }
+
+  function isLoopbackBoardUrl(u) {
+    return typeof u === "string" && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(u);
+  }
+
+  function buildBoardUrl(base, embedded) {
+    if (!base) return "";
+    const hashIdx = base.indexOf("#");
+    const hash = hashIdx >= 0 ? base.slice(hashIdx) : "";
+    const withoutHash = hashIdx >= 0 ? base.slice(0, hashIdx) : base;
+    const qIdx = withoutHash.indexOf("?");
+    const pathPart = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
+    const rawQuery = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "";
+    const params = [];
+    if (rawQuery) {
+      for (const part of rawQuery.split("&")) {
+        if (!part) continue;
+        const eq = part.indexOf("=");
+        const k = eq >= 0 ? part.slice(0, eq) : part;
+        let dk = k;
+        try {
+          dk = decodeURIComponent(k.replace(/\+/g, " "));
+        } catch {
+          // keep raw
+        }
+        if (dk === "token" || dk === "embedded" || dk === "_r" || dk === "boardId") continue;
+        params.push(part);
+      }
+    }
+    if (embedded === true) params.push("embedded=1");
+    if (reloadNonce > 0) params.push("_r=" + encodeURIComponent(String(reloadNonce)));
+    return pathPart + (params.length ? "?" + params.join("&") : "") + hash;
+  }
+
+  function currentBoardUrl() {
+    if (info && typeof info.url === "string" && info.url) return info.url;
+    const port = info && Number.isFinite(Number(info.port)) && Number(info.port) > 0 ? Number(info.port) : BOARD_PORT;
+    return "http://127.0.0.1:" + port + "/";
+  }
+
+  function scheduleColdStartWatchdog(id) {
+    clearColdStartTimer();
+    if (disposed || coldStartRetried) return;
+    coldStartTimer = setTimeout(() => {
+      coldStartTimer = null;
+      if (disposed || embedId !== id || preferNative || !Embeds) return;
+      try {
+        const est = Embeds.State(id);
+        if (!est || est.status === "error" || est.status === "unavailable" || est.status === "closed") return;
+        if (est.status === "ready" && !est.loading && isLoopbackBoardUrl(est.url)) return;
+        coldStartRetried = true;
+        if (lastNavUrl) {
+          try {
+            Embeds.Navigate(id, lastNavUrl);
+          } catch {
+            // ignore
+          }
+        }
+        notifyPanelChanged();
+      } catch {
+        // ignore
+      }
+    }, 1800);
+  }
+
+  function syncThemeToEmbed() {
+    if (!embedId || !Embeds) return;
+    try {
+      const mode = Theme && typeof Theme.IsDark === "function" && Theme.IsDark() ? "dark" : "light";
+      const map = [
+        ["--background", "bg-base"],
+        ["--card", "surface-1"],
+        ["--secondary", "surface-2"],
+        ["--foreground", "text-strong"],
+        ["--secondary-foreground", "text-base"],
+        ["--muted-foreground", "text-weak"],
+        ["--border", "border-weak"],
+        ["--card-border", "border-weak"],
+        ["--primary", "text-interactive"],
+        ["--sw-success", "status-success"],
+        ["--sw-warning", "status-warning"],
+        ["--sw-error", "status-danger"],
+      ];
+      const tokens = {};
+      if (Theme && typeof Theme.Resolve === "function") {
+        for (const [dest, src] of map) {
+          const val = Theme.Resolve(src);
+          if (val) tokens[dest] = val;
+        }
+      }
+      if (Theme && typeof Theme.Font === "function") {
+        const sans = Theme.Font("sans");
+        const mono = Theme.Font("mono");
+        if (sans) tokens["--font-family"] = sans;
+        if (mono) tokens["--editor-font-family"] = mono;
+      }
+      if (typeof Embeds.PostMessage === "function") {
+        Embeds.PostMessage(embedId, { type: "swarm:theme", mode, tokens });
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function resetEmbed() {
+    createGen += 1;
+    clearColdStartTimer();
+    coldStartRetried = false;
+    if (embedId && Embeds) {
+      try {
+        Embeds.Close(embedId);
+      } catch {
+        // ignore
+      }
+    }
+    embedId = null;
+    creating = false;
+    lastNavUrl = "";
+    embedError = null;
+    reloadNonce += 1;
+    notifyPanelChanged();
+  }
+
+  function ensureEmbed(targetUrl) {
+    if (!targetUrl || disposed) return;
+    if (!Embeds || typeof Embeds.Available !== "function" || !Embeds.Available()) {
+      embedError = "Embedded web view is unavailable in this build.";
+      return;
+    }
+    if (Browser && typeof Browser.Engine === "function") {
+      try {
+        const engine = Browser.Engine();
+        if (engine && (engine.state === "missing" || engine.state === "unsupported")) {
+          embedError = engine.message || "Embedded web engine is " + engine.state + ".";
+          return;
+        }
+      } catch {
+        // proceed
+      }
+    }
+    if (!embedId && !creating && !embedError) {
+      if (Browser && typeof Browser.Prepare === "function") {
+        try {
+          Browser.Prepare(15);
+        } catch {
+          // ignore
+        }
+      }
+      const sideW = Layout && typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
+      const width = Number.isFinite(sideW) && sideW >= 320 ? Math.round(sideW) : 480;
+      creating = true;
+      embedError = null;
+      lastNavUrl = targetUrl;
+      const gen = ++createGen;
+      Embeds.CreateAsync({
+        url: targetUrl,
+        title: "Swarm Board",
+        width,
+        height: 640,
+        backgroundColor: "bg-base",
+      }).then(
+        (id) => {
+          const resolvedId = typeof id === "string" ? id : id && typeof id === "object" && typeof (/** @type {any} */ (id).id) === "string" ? /** @type {any} */ (id).id : "";
+          if (disposed || gen !== createGen) {
+            if (resolvedId && Embeds) {
+              try {
+                Embeds.Close(resolvedId);
+              } catch {
+                // ignore
+              }
+            }
+            return;
+          }
+          creating = false;
+          if (!resolvedId) {
+            notifyPanelChanged();
+            return;
+          }
+          embedId = resolvedId;
+          lastNavUrl = targetUrl;
+          embedError = null;
+          coldStartRetried = false;
+          try {
+            const st = Embeds.State(resolvedId);
+            if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
+              syncThemeToEmbed();
+            } else if (st && (st.status === "error" || st.status === "unavailable")) {
+              embedError = st.error || "Embedded web engine is unavailable";
+            } else if (st && st.status === "closed") {
+              clearColdStartTimer();
+              embedId = null;
+              lastNavUrl = "";
+              embedError = st.error || "Embedded web view closed.";
+            } else {
+              scheduleColdStartWatchdog(resolvedId);
+            }
+          } catch {
+            scheduleColdStartWatchdog(resolvedId);
+          }
+          notifyPanelChanged();
+        },
+        (err) => {
+          if (disposed || gen !== createGen) return;
+          creating = false;
+          embedError = err instanceof Error ? err.message : String(err || "Failed to create embed");
+          notifyPanelChanged();
+        },
+      );
+      return;
+    }
+    if (embedId && targetUrl !== lastNavUrl) {
+      lastNavUrl = targetUrl;
+      try {
+        Embeds.Navigate(embedId, targetUrl);
+      } catch (err) {
+        embedError = err instanceof Error ? err.message : String(err || "Navigation failed");
+      }
+    }
+  }
+
+  if (Theme && Theme.Changed && typeof Theme.Changed.Connect === "function") {
+    Theme.Changed.Connect(() => syncThemeToEmbed());
+  }
+
+  if (Embeds && Embeds.Changed && typeof Embeds.Changed.Connect === "function") {
+    Embeds.Changed.Connect((id) => {
+      if (id !== embedId) return;
+      try {
+        const st = Embeds.State(id);
+        if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
+          clearColdStartTimer();
+          embedError = null;
+          syncThemeToEmbed();
+        }
+        if (st && (st.status === "error" || st.status === "unavailable")) {
+          clearColdStartTimer();
+          embedError = st.error || "Embedded web engine is unavailable";
+        }
+        if (st && st.status === "closed") {
+          clearColdStartTimer();
+          embedId = null;
+          lastNavUrl = "";
+          embedError = st.error || "Embedded web view closed.";
+        }
+      } catch {
+        // ignore
+      }
+      notifyPanelChanged();
+    });
+  }
 
   function noteSnapshot(snap) {
     try {
@@ -1208,7 +1515,208 @@ module.exports = plugin.defineWindow((ctx) => {
     render(view) {
       try {
         reducedMotion = !!(view && view.reducedMotion);
-        return renderBoard();
+        const base = currentBoardUrl();
+        const embedUrl = buildBoardUrl(base, true);
+        const externalUrl = buildBoardUrl(base, false);
+
+        if (embedUrl && !preferNative) {
+          ensureEmbed(embedUrl);
+        }
+
+        let embedReady = false;
+        let fallbackReason = embedError;
+        if (embedUrl && !preferNative && embedId && Embeds) {
+          try {
+            const est = Embeds.State(embedId);
+            if (est && est.status !== "error" && est.status !== "unavailable" && est.status !== "closed") {
+              embedReady = true;
+              fallbackReason = null;
+            } else if (est && (est.status === "error" || est.status === "unavailable")) {
+              fallbackReason = est.error || "Embedded web engine is unavailable";
+            } else if (est && est.status === "closed") {
+              clearColdStartTimer();
+              embedId = null;
+              lastNavUrl = "";
+              embedError = est.error || "Embedded web view closed.";
+              fallbackReason = embedError;
+            }
+          } catch {
+            embedReady = false;
+          }
+        } else if (embedUrl && !preferNative && creating && !fallbackReason) {
+          fallbackReason = "Starting embedded Swarm Board view...";
+        }
+
+        const snap = info && info.snapshot;
+        const board = (snap && snap.board) || (info && info.board);
+        const panelTitle = (board && board.title) || "Swarm Board";
+
+        /** @type {any[]} */
+        const headerChildren = [
+          ui.text(panelTitle, {
+            key: "swarm-title-label",
+            size: 13,
+            weight: "semibold",
+            color: "text-strong",
+            truncate: true,
+            grow: 1,
+            minW: 0,
+          }),
+          ui.button({
+            key: "swarm-refresh",
+            icon: "refresh",
+            label: "Refresh",
+            help: "Refresh Swarm Board",
+            size: "small",
+            variant: "ghost",
+            onPress: () => {
+              poll();
+              reloadNonce += 1;
+              clearColdStartTimer();
+              coldStartRetried = false;
+              if (embedId && lastNavUrl && Embeds) {
+                try {
+                  Embeds.Navigate(embedId, buildBoardUrl(currentBoardUrl(), true));
+                } catch {
+                  // ignore
+                }
+              }
+              notifyPanelChanged();
+            },
+          }),
+        ];
+
+        if (embedUrl) {
+          headerChildren.push(
+            ui.button({
+              key: "swarm-view-toggle",
+              text: preferNative ? "Web" : "Native",
+              help: preferNative
+                ? "Switch to embedded Swarm Board web view"
+                : "Switch to native Rune view",
+              size: "small",
+              variant: "ghost",
+              onPress: () => {
+                preferNative = !preferNative;
+                notifyPanelChanged();
+              },
+            }),
+          );
+        }
+
+        if (!embedUrl || preferNative) {
+          headerChildren.push(
+            ui.button({
+              key: "swarm-expand",
+              icon: expanded ? "collapse" : "expand",
+              label: expanded ? "Restore panel width" : "Expand panel width",
+              help: expanded ? "Restore panel width" : "Expand panel width",
+              size: "small",
+              variant: "ghost",
+              onPress: () => {
+                if (Layout && typeof Layout.ResizeSide === "function") {
+                  if (!expanded) {
+                    const currentW = typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
+                    savedSideWidth = Number.isFinite(currentW) && currentW > 0 ? currentW : 480;
+                    expanded = true;
+                    Layout.ResizeSide(Math.max(840, savedSideWidth + 320));
+                  } else {
+                    expanded = false;
+                    Layout.ResizeSide(savedSideWidth);
+                  }
+                  notifyPanelChanged();
+                }
+              },
+            }),
+          );
+        }
+
+        if (externalUrl && System && typeof System.OpenExternal === "function") {
+          headerChildren.push(
+            ui.button({
+              key: "swarm-open-external",
+              text: "Open",
+              help: "Open Swarm Board in browser",
+              size: "small",
+              variant: "outline",
+              onPress: () => {
+                try {
+                  System.OpenExternal(externalUrl);
+                } catch {
+                  // ignore
+                }
+              },
+            }),
+          );
+        }
+
+        let body;
+        if (embedUrl && !preferNative && embedReady && embedId) {
+          body = ui.embed({
+            key: "swarm-board-embed",
+            embed: embedId,
+            w: "full",
+            grow: 1,
+          });
+        } else if (embedUrl && !preferNative && creating && !embedError) {
+          body = ui.col(
+            { key: "swarm-embed-loading", w: "full", grow: 1, pad: 24, gap: 12, align: "center", justify: "center" },
+            [
+              ui.row({ gap: 8, align: "center" }, [
+                ui.loader({ size: 16 }),
+                ui.text("Loading Swarm Board...", { size: 13, weight: "medium", color: "text-strong" }),
+              ]),
+              ui.text("Connecting to the embedded live board for this session.", {
+                size: 12,
+                color: "text-weak",
+                textAlign: "center",
+                wrap: true,
+              }),
+              ui.row({ gap: 8, align: "center", wrap: true }, [
+                ui.button({
+                  key: "swarm-loading-native",
+                  text: "Switch to Native",
+                  size: "small",
+                  variant: "ghost",
+                  onPress: () => {
+                    preferNative = true;
+                    notifyPanelChanged();
+                  },
+                }),
+                ui.button({
+                  key: "swarm-loading-browser",
+                  text: "Open in Browser",
+                  size: "small",
+                  variant: "outline",
+                  onPress: () => {
+                    if (System && typeof System.OpenExternal === "function") {
+                      System.OpenExternal(externalUrl);
+                    }
+                  },
+                }),
+              ]),
+            ],
+          );
+        } else {
+          body = renderFallback(view, fallbackReason);
+        }
+
+        return ui.col({ key: "swarm-panel-root", w: "full", h: "full", fill: "bg-base" }, [
+          ui.row(
+            {
+              key: "swarm-panel-header",
+              w: "full",
+              px: 8,
+              py: 6,
+              gap: 6,
+              align: "center",
+              wrap: true,
+            },
+            headerChildren,
+          ),
+          ui.divider({ key: "swarm-panel-divider" }),
+          body,
+        ]);
       } catch (err) {
         return ui.text("Swarm Board failed to render: " + (err && err.message ? err.message : String(err)), {
           key: "sb-error",
@@ -1219,6 +1727,30 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     },
   });
+
+  function renderFallback(view, reason) {
+    const native = renderBoard();
+    if (!reason) return native;
+    void view;
+    return ui.col({ key: "swarm-native-with-notice", w: "full", grow: 1, minH: 0 }, [
+      ui.col({ key: "swarm-native-notice", w: "full", pad: 10, gap: 6, fill: "surface-1", border: "border-weak", radius: 6 }, [
+        ui.text(reason, { size: 12, color: "text-weak", wrap: true }),
+        ui.row({ gap: 6, align: "center" }, [
+          ui.button({
+            key: "swarm-retry-embed",
+            text: "Retry Web View",
+            size: "small",
+            variant: "ghost",
+            onPress: () => {
+              preferNative = false;
+              resetEmbed();
+            },
+          }),
+        ]),
+      ]),
+      native,
+    ]);
+  }
 
   poll();
   pollTimer = setInterval(poll, POLL_INTERVAL_MS);
@@ -1236,6 +1768,16 @@ module.exports = plugin.defineWindow((ctx) => {
   try {
     ctx.Disposing.Connect(() => {
       disposed = true;
+      createGen += 1;
+      clearColdStartTimer();
+      if (embedId && Embeds) {
+        try {
+          Embeds.Close(embedId);
+        } catch {
+          // ignore
+        }
+        embedId = null;
+      }
       if (pollTimer) clearInterval(pollTimer);
       if (animTimer) clearInterval(animTimer);
       pollTimer = null;

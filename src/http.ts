@@ -1,6 +1,19 @@
 import * as http from "node:http";
 import * as crypto from "node:crypto";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import { BoardStore } from "./store.js";
+
+const ASSET_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "colony_board");
+const ASSET_MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".json": "application/json",
+  ".png": "image/png",
+};
 
 const COOKIE_NAME = "swarm_board_token";
 
@@ -138,7 +151,7 @@ export class HttpBoardServer {
 
     res.setHeader(
       "Content-Security-Policy",
-      "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:",
+      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; frame-src 'none'; child-src 'none'",
     );
 
     if (url.pathname === "/api/snapshot") {
@@ -154,15 +167,188 @@ export class HttpBoardServer {
       return;
     }
 
-    if (url.pathname === "/" || url.pathname === "/index.html") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-      res.end(renderHtml());
+    // Colony-compatible adapter API used by the copied Colony board assets.
+    if (url.pathname === "/api/colony") {
+      const boardId =
+        url.searchParams.get("colonyId") || this.getActiveBoardId() || this.store.getLatestBoard()?.id || "";
+      const board = boardId ? this.store.getBoard(boardId) : this.store.getLatestBoard();
+      if (!board) {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ colony: null }));
+        return;
+      }
+      const payload = buildColonyPayload(this.store, board.id, url.searchParams.get("conversationId") || "");
+      const etag = crypto.createHash("sha1").update(JSON.stringify(payload)).digest("hex").slice(0, 12);
+      const etagParam = url.searchParams.get("etag");
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      if (etagParam && etagParam === etag) {
+        res.end(JSON.stringify({ colony: board.id, unchanged: true, etag, member: null }));
+        return;
+      }
+      res.end(JSON.stringify({ ...payload, etag }));
       return;
+    }
+
+    if (url.pathname === "/api/colony/raw") {
+      const boardId =
+        url.searchParams.get("colonyId") || this.getActiveBoardId() || this.store.getLatestBoard()?.id || "";
+      const raw = url.searchParams.get("colonyId") ? "" : "";
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ colony: boardId || null, raw: { board: raw, members: "", view: "" } }));
+      return;
+    }
+
+    if (url.pathname === "/api/colony/messages") {
+      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify({ messages: [], hasMore: false }));
+      return;
+    }
+
+    // Static Colony board assets (copied verbatim into assets/colony_board).
+    const staticRel =
+      url.pathname === "/" || url.pathname === "/index.html" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    if (/^[A-Za-z0-9._-]+$/.test(staticRel) && ASSET_MIME[path.extname(staticRel)]) {
+      const fp = path.join(ASSET_DIR, staticRel);
+      if (fs.existsSync(fp)) {
+        res.writeHead(200, {
+          "Content-Type": ASSET_MIME[path.extname(staticRel)],
+          "Cache-Control": "no-store",
+        });
+        res.end(fs.readFileSync(fp));
+        return;
+      }
     }
 
     res.writeHead(404, { "Content-Type": "text/plain" });
     res.end("Not found");
   }
+}
+
+/** Build a Colony-board snapshot payload from our swarm board store. */
+function buildColonyPayload(store: BoardStore, boardId: string, conversationId: string): Record<string, unknown> {
+  const snap = store.getSnapshot(boardId, 500);
+  if (!snap) return { colony: null } as Record<string, unknown>;
+  const board = snap.board;
+  const members = snap.members || [];
+  const posts = snap.posts || [];
+  const tasks = snap.tasks || [];
+  const postCounts = new Map<string, number>();
+  for (const p of posts) postCounts.set(p.authorName, (postCounts.get(p.authorName) || 0) + 1);
+  let head = 0;
+  for (const p of posts) if (p.boardSeq > head) head = p.boardSeq;
+
+  const colonyMembers = members.map((m) => ({
+    id: m.id,
+    name: m.name,
+    role: m.role,
+    addedBy: "coordinator",
+    status: m.state,
+    state: m.state,
+    killed: m.state === "killed",
+    conversation_id: m.sessionId,
+    local: true,
+    pausedQuota: false,
+    lastError: m.lastError,
+    model: m.modelId ? (m.modelProvider ? m.modelProvider + "/" + m.modelId : m.modelId) : null,
+    variant: null,
+    workspaceMode: m.workspaceMode,
+    workspace_mode: m.workspaceMode,
+    workspaceDir: m.workspaceDir,
+    workspace: m.workspaceDir,
+    channels: [],
+    wakeMode: "mention",
+    steps: 0,
+    posts: postCounts.get(m.name) || 0,
+    activity: m.activity,
+    activityKind: null,
+    wait_since: null,
+    brief: m.brief,
+    assignedTasks: tasks.filter((t) => t.assigneeName === m.name).map((t) => t.label),
+    unread: 0,
+    lastReadSeq: m.lastReadSeq,
+    last_read_seq: m.lastReadSeq,
+    lastPostSeq: m.lastPostSeq,
+  }));
+
+  const messages = posts.map((p) => {
+    const ch = String(p.channel || "main").replace(/^#/, "");
+    const channel = ch === "general" || ch === "" ? "main" : ch;
+    const ts = p.createdAt || Date.now();
+    return {
+      seq: p.boardSeq,
+      channel,
+      agent: p.authorName,
+      author: p.authorName,
+      mentions: Array.isArray(p.mentions) ? p.mentions : [],
+      via_channel: [],
+      channelMentions: Array.isArray(p.channelMentions) ? p.channelMentions : [],
+      channel_mentions: Array.isArray(p.channelMentions) ? p.channelMentions : [],
+      all: !!p.isAll,
+      isAll: !!p.isAll,
+      control: null,
+      text: p.body || "",
+      ts,
+      time: new Date(ts).toISOString(),
+    };
+  });
+
+  const edges = (snap.graph || []).map((e) => ({
+    from: e.from,
+    to: e.to,
+    count: e.count,
+    viaAll: false,
+  }));
+
+  const colonyTasks = tasks.map((t) => ({
+    id: t.id,
+    seq: t.seq,
+    label: t.label,
+    title: t.label,
+    status: t.status,
+    assignee: t.assigneeName,
+    assigneeName: t.assigneeName,
+  }));
+
+  return {
+    conversationId,
+    member: null,
+    colony: board.id,
+    id: board.id,
+    title: board.title,
+    objective: board.objective,
+    status: board.status || "running",
+    head,
+    hasMore: false,
+    unseen: [],
+    graphTab: true,
+    rawTab: true,
+    builtinOverview: false,
+    systemAttention: [],
+    channels: [],
+    tasks: colonyTasks,
+    members: colonyMembers,
+    messages,
+    edges,
+    view: {
+      exists: false,
+      dir: "",
+      source: "colony",
+      json: null,
+      jsonMtime: 0,
+      jsonError: "",
+      html: null,
+      htmlKey: "",
+      htmlMtime: 0,
+      htmlError: "",
+    },
+    plan: null,
+    dir: "",
+    raw: null,
+    urlHosts: [],
+    frames: [],
+    availableModels: [],
+    roleModels: {},
+  };
 }
 
 function renderHtml(): string {
