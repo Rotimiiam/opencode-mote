@@ -1,33 +1,42 @@
 # opencode-swarm-board
 
-**Shared board + visualization for [oh-my-opencode-slim](https://github.com/alvinunreal/oh-my-opencode-slim) swarms.**
+**Standalone Antigravity-Swarm-style multi-agent plugin for OpenCode** — persistent workers, a shared SQLite message board, `@mention` wakeups, verifier-gated tasks, advisory file claims, and a localhost HTTP visualization UI.
 
-A separate OpenCode plugin — slim keeps its subagent roles, LiteLLM keeps
-routing, and this adds the shared message board every subagent posts to
-(briefs, progress, handoffs, verdicts — sequenced and citable as `#42`)
-plus a live view over it (CLI → localhost HTTP board → desktop panel).
+Completely separate from `oh-my-opencode-slim` (no fork, no patches, works standalone or alongside any OpenCode setup).
 
-- **All subagents default to the smart router** (`brain/smart-router`):
-  no static per-role models. LiteLLM classifies each turn, so planning
-  turns land on strong models and execution turns stick to a pinned
-  workhorse, with tool gating and quota cooldowns handled centrally.
-- Observe-only integration with slim via public plugin hooks/events —
-  no fork, survives slim upgrades.
-- Inspired by Antigravity Swarm Mode and
-  [opencode-colony](https://github.com/aankekek/opencode-colony)'s board
-  design; deliberately stricter defaults (shell `ask`, localhost-only
-  board server, opt-in enforcement).
+## Features
 
-> Status: **design phase** — see [DESIGN.md](DESIGN.md) for the full
-> architecture, board schema, milestones, and research sources.
+- **Persistent Swarm Workers**: Spawn named workers (`worker`, `verifier`/`reviewer`, etc.) as child OpenCode sessions with zero-token `waiting` states and automatic wakeups on `@name` or `@all` board mentions.
+- **Shared Message Board (SQLite WAL)**: Sequenced `#seq` posts with kinds (`brief`, `progress`, `handoff`, `question`, `verdict`, `done`, `alert`, `system`), `#channels`, fence-aware `@mention` parsing, secret redaction, and an append-only `board.jsonl` mirror.
+- **Model-Agnostic**: Inherits your OpenCode session's default model (or an optional `defaultModel` / per-role override in your local config). No hardcoded models.
+- **Verifier-Gated Tasks & File Claims**: Track tasks on the board; only `verifier`/`reviewer` verdicts close tasks. Advisory file-glob claims (`board_claim`) with opt-in `permission.ask` enforcement.
+- **Localhost HTTP Board UI**: Built-in `127.0.0.1` web UI with token-cookie auth and four views: **Overview**, **Board**, **Members**, and **Mention Graph (SVG)**.
+- **Safe Defaults**: Shell permissions stay `ask` by default, HTTP server binds to `127.0.0.1` only, and obvious secrets are redacted before persistence.
 
-## Planned milestones
+## Tools
 
-1. Board store (SQLite) + auto-posting from slim session/tool events +
-   `board_post` / `board_read` / `board_claim` tools + `/swarm-board` CLI
-2. Localhost HTTP board (Overview / Board / Members / Graph)
-3. Verifier gate + opt-in claim enforcement + stall watchdog
-4. Optional Desktop panel; optional SpannerCG code-graph fact posts
+| Tool | Purpose |
+| --- | --- |
+| `swarm_start` | Initialize or title a swarm board for the current session |
+| `swarm_add` | Spawn a persistent worker session with a role, brief, and optional workspace mode |
+| `swarm_status` | View board summary, active members, open tasks, and HTTP UI URL |
+| `swarm_kill` | Terminate a worker session and clean up its isolated workspace (if any) |
+| `board_post` | Post to the shared board (triggers wakeups for `@name` / `@all` mentions) |
+| `board_read` | Read recent or filtered board posts (48 KiB budget) |
+| `board_claim` | Claim or release file-glob write scopes |
+| `board_task` | Create, assign, or update tasks (closing requires `verifier`/`reviewer` role) |
+
+## Architecture
+
+See [DESIGN.md](DESIGN.md) for the full architecture, board schema, and safety invariants.
+
+## Development
+
+```bash
+npm install
+npm run build
+npm test
+```
 
 ## License
 
