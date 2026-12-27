@@ -452,6 +452,16 @@ function normalizeRole(agentName: unknown): string | null {
 
 const KIND_ENUM = ["brief", "progress", "handoff", "question", "verdict", "done", "alert", "system"];
 
+/** Extracts a usable absolute directory string from a V2 ctx.worktree object or string. */
+function normalizeWorktreePath(value: any): string {
+  if (typeof value === "string" && value.trim() !== "") return value;
+  if (value && typeof value === "object") {
+    if (typeof value.directory === "string" && value.directory.trim() !== "") return value.directory;
+    if (typeof value.path === "string" && value.path.trim() !== "") return value.path;
+  }
+  return process.cwd();
+}
+
 /**
  * Adapts the V2 runtime's native `ctx.session` API (Colony-shaped:
  * create/prompt/interrupt with flat args) into the SDK-shaped SessionClient
@@ -501,7 +511,7 @@ function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | n
 async function setupV2(ctx: any) {
   const registrations: Array<{ dispose?: () => void }> = [];
   const sessionAgents = new Map<string, string>();
-  const worktree: string = ctx?.worktree || ctx?.directory || process.cwd();
+  const worktree: string = normalizeWorktreePath(ctx?.worktree ?? ctx?.directory);
   const config: SwarmBoardConfig = {};
   const store = new BoardStore(worktree, config.dataDir);
   const stubClient: SessionClient = {
