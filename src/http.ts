@@ -94,6 +94,7 @@ export class HttpBoardServer {
     // GUI discovery endpoint (loopback bind only): panel learns port/token/board here.
     if (url.pathname === "/api/gui-info") {
       const latest = this.store.getLatestBoard();
+      const snapshot = latest ? this.store.getSnapshot(latest.id, 50) : null;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -101,6 +102,7 @@ export class HttpBoardServer {
           port: this.port,
           url: this.getUrl(),
           board: latest ? { id: latest.id, title: latest.title, status: latest.status } : null,
+          snapshot: snapshot ?? { empty: true },
         }),
       );
       return;
