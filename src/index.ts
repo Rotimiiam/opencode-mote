@@ -452,6 +452,52 @@ function normalizeRole(agentName: unknown): string | null {
 
 const KIND_ENUM = ["brief", "progress", "handoff", "question", "verdict", "done", "alert", "system"];
 
+/**
+ * Adapts the V2 runtime's native `ctx.session` API (Colony-shaped:
+ * create/prompt/interrupt with flat args) into the SDK-shaped SessionClient
+ * that SwarmManager expects, so worker spawning works on desktop V2.
+ */
+function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | null {
+  const s = ctx?.session;
+  if (!s || typeof s !== "object") return null;
+  const hasAny = [s.create, s.prompt, s.promptAsync, s.interrupt].some((fn) => typeof fn === "function");
+  if (!hasAny) return null;
+  const client: SessionClient = {
+    session: {
+      async create(input) {
+        if (typeof s.create !== "function") throw new Error("ctx.session.create unavailable in this runtime.");
+        const body = input?.body ?? {};
+        const created = await s.create({
+          ...(body.parentID ? { parentID: body.parentID } : {}),
+          ...(body.title ? { title: body.title } : {}),
+          location: { directory: input?.query?.directory ?? fallbackDir },
+          ...(body.model
+            ? { model: { providerID: body.model.providerID, id: body.model.modelID } }
+            : {}),
+        });
+        const id = created?.id ?? created?.data?.id;
+        return { data: id ? { id } : undefined, id };
+      },
+      async promptAsync(input) {
+        if (typeof s.prompt !== "function") throw new Error("ctx.session.prompt unavailable in this runtime.");
+        const textPart = (input?.body?.parts ?? []).find((p) => p?.type === "text");
+        return s.prompt({
+          sessionID: input.path.id,
+          text: textPart?.text ?? "",
+          delivery: "queue",
+        });
+      },
+      async abort(input) {
+        if (typeof s.interrupt === "function") {
+          return s.interrupt({ sessionID: input.path.id });
+        }
+        return undefined;
+      },
+    },
+  };
+  return client;
+}
+
 async function setupV2(ctx: any) {
   const registrations: Array<{ dispose?: () => void }> = [];
   const sessionAgents = new Map<string, string>();
@@ -465,7 +511,8 @@ async function setupV2(ctx: any) {
       },
     },
   };
-  const client: SessionClient = ctx?.client ?? stubClient;
+  const client: SessionClient =
+    createV2SessionClient(ctx, worktree) ?? (ctx?.client as SessionClient | undefined) ?? stubClient;
   const manager = new SwarmManager(store, client, worktree, config);
   const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
   let boardUrl: string | null = null;

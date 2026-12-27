@@ -11,7 +11,14 @@ const execFileAsync = promisify(execFile);
 /** Minimal subset of OpenCode's session client used by SwarmManager. */
 export interface SessionClient {
   session: {
-    create(input: { body?: { parentID?: string; title?: string }; query?: { directory?: string } }): Promise<{
+    create(input: {
+      body?: {
+        parentID?: string;
+        title?: string;
+        model?: { providerID: string; modelID: string };
+      };
+      query?: { directory?: string };
+    }): Promise<{
       data?: { id: string };
       id?: string;
     }>;
@@ -87,6 +94,7 @@ export class SwarmManager {
       body: {
         parentID: input.coordinatorSessionId,
         title: `swarm:${input.name} (${input.role})`,
+        ...(model ? { model: { providerID: model.providerID, modelID: model.modelID } } : {}),
       },
       query: { directory: workspaceDir },
     });
