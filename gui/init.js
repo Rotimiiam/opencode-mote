@@ -152,7 +152,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  // Warm-beehive visual language: honeytone washes over theme surfaces,
+  // Warm-beehive visual language: cozy beeswax/amber diorama tones (Township/Sims warmth),
   // semantic status/kind shown through text color rather than pill chrome.
   const C = {
     honey: "#C99A45",
@@ -164,15 +164,23 @@ module.exports = plugin.defineWindow((ctx) => {
     ok: "#A9B98B",
     err: "#CF7C62",
     muted: "#8F8070",
+    hiveCanvasBg: "#1D160F",
+    hiveGlowOuter: "#D7A14412",
+    hiveGlowInner: "#E3B5641A",
+    hiveGlowSage: "#8C9E6E12",
+    hiveGlowClay: "#CF7C620F",
     hiveBg: "#D7A1440A",
     hiveFill: "#241C13",
     hiveFillWorking: "#33260F",
     hiveFillKilled: "#1A1611",
     hiveStroke: "#C99A45B3",
     hiveStrokeKilled: "#6B5C49",
-    edgeIdle: "#D7A1441A",
+    edgeIdle: "#D7A1441E",
     edge: "#D7A1448C",
     edgeBright: "#E3B564",
+    beeBody: "#F1CB7E",
+    beeStripe: "#2B1E12",
+    beeWing: "#FFF6E378",
   };
 
   function toneFor(value) {
@@ -294,15 +302,234 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   }
 
+  function alphaHex(a) {
+    const clamped = Math.max(0, Math.min(1, a));
+    const n = Math.round(clamped * 255);
+    return (n < 16 ? "0" : "") + n.toString(16);
+  }
+
+  // Curated nectar cells clustered gently around the comb (Township-style filling cells).
+  const NECTAR_CELLS = [
+    [68, 52], [99, 52], [84, 79],
+    [356, 48], [387, 48], [372, 75],
+    [54, 188], [85, 188], [70, 215],
+    [362, 192], [393, 192], [378, 219],
+    [194, 42], [256, 208],
+  ];
+
+  // Ambient bee flight orbits (center x, y, radius x, y, speed, phase, scale).
+  const AMBIENT_BEES = [
+    { cx: 145, cy: 108, rx: 78, ry: 44, speed: 0.42, phase: 0.2, scale: 1.0 },
+    { cx: 308, cy: 138, rx: 82, ry: 48, speed: 0.36, phase: 2.3, scale: 0.92 },
+    { cx: 225, cy: 126, rx: 126, ry: 68, speed: 0.24, phase: 4.1, scale: 0.85 },
+  ];
+
+  function ambientBeePos(cfg, sec) {
+    const t = sec * cfg.speed + cfg.phase;
+    return {
+      x: cfg.cx + Math.sin(t) * cfg.rx,
+      y: cfg.cy + Math.sin(2 * t) * cfg.ry * 0.55,
+      dx: Math.cos(t) * cfg.rx * cfg.speed,
+      dy: Math.cos(2 * t) * cfg.ry * 1.1 * cfg.speed,
+    };
+  }
+
+  function pushBee(shapes, x, y, dx, dy, sec, seed, scale, bright) {
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len;
+    const uy = dy / len;
+    const nx = -uy;
+    const ny = ux;
+    const flap = 1.9 + 1.5 * Math.abs(Math.sin(sec * 22 + seed * 3.1));
+    const s = scale || 1;
+    // Translucent fluttering wings behind body.
+    shapes.push({
+      kind: "circle",
+      center: [Number((x - ux * 1.0 * s + nx * flap * s).toFixed(1)), Number((y - uy * 1.0 * s + ny * flap * s).toFixed(1))],
+      radius: Number((2.5 * s).toFixed(1)),
+      fill: bright ? "#FFF7E8A8" : C.beeWing,
+    });
+    shapes.push({
+      kind: "circle",
+      center: [Number((x - ux * 1.0 * s - nx * flap * s).toFixed(1)), Number((y - uy * 1.0 * s - ny * flap * s).toFixed(1))],
+      radius: Number((2.5 * s).toFixed(1)),
+      fill: bright ? "#FFF7E8A8" : C.beeWing,
+    });
+    // Honey body.
+    shapes.push({
+      kind: "circle",
+      center: [Number(x.toFixed(1)), Number(y.toFixed(1))],
+      radius: Number((3.4 * s).toFixed(1)),
+      fill: bright ? C.honeyPale : C.beeBody,
+    });
+    // Tiny dark stripe across waist.
+    shapes.push({
+      kind: "line",
+      from: [Number((x - ux * 1.0 * s - nx * 2.5 * s).toFixed(1)), Number((y - uy * 1.0 * s - ny * 2.5 * s).toFixed(1))],
+      to: [Number((x - ux * 1.0 * s + nx * 2.5 * s).toFixed(1)), Number((y - uy * 1.0 * s + ny * 2.5 * s).toFixed(1))],
+      color: C.beeStripe,
+      width: Number((1.4 * s).toFixed(1)),
+      cap: "round",
+    });
+    // Golden head tip.
+    shapes.push({
+      kind: "circle",
+      center: [Number((x + ux * 2.6 * s).toFixed(1)), Number((y + uy * 2.6 * s).toFixed(1))],
+      radius: Number((1.8 * s).toFixed(1)),
+      fill: bright ? "#FFF3D2" : C.honeyBright,
+    });
+  }
+
+  /** Cozy beeswax-and-honey backdrop shared by both idle and active hives. */
+  function pushHiveBackdrop(shapes, sec, animate) {
+    // Base warm espresso-beeswax canvas.
+    shapes.push({ kind: "rect", rect: [0, 0, HIVE_W, HIVE_H], radius: 8, fill: C.hiveCanvasBg });
+    // Soft ambient light pools (no harsh neon).
+    shapes.push({ kind: "circle", center: [HIVE_W / 2, HIVE_H / 2], radius: 175, fill: C.hiveGlowOuter });
+    shapes.push({ kind: "circle", center: [HIVE_W / 2, HIVE_H / 2], radius: 108, fill: C.hiveGlowInner });
+    shapes.push({ kind: "circle", center: [78, 200], radius: 96, fill: C.hiveGlowSage });
+    shapes.push({ kind: "circle", center: [376, 56], radius: 86, fill: C.hiveGlowClay });
+
+    // Honeycomb lattice (faint hex borders, not a solid fill).
+    shapes.push({ kind: "path", d: honeycombPath(), stroke: C.edgeIdle, strokeWidth: 0.7 });
+
+    // Shimmering golden nectar cells (gently breathe like Township comb slots).
+    NECTAR_CELLS.forEach((pt, idx) => {
+      const wave = animate ? 0.5 + 0.5 * Math.sin(sec * 0.9 + idx * 1.37) : 0.45;
+      const fillAlpha = 0.04 + wave * 0.14;
+      const strokeAlpha = 0.1 + wave * 0.24;
+      shapes.push({
+        kind: "polygon",
+        points: hexPoly(pt[0], pt[1], 15.5),
+        fill: "#D7A144" + alphaHex(fillAlpha),
+        stroke: "#E3B564" + alphaHex(strokeAlpha),
+        strokeWidth: 0.9,
+        join: "round",
+      });
+    });
+
+    // Subtle rising pollen / sunbeam motes.
+    for (let i = 0; i < 8; i++) {
+      const baseX = 42 + ((i * 53) % (HIVE_W - 84));
+      const drift = animate ? sec * (6 + (i % 3) * 2.5) : 0;
+      const y = (HIVE_H - ((i * 37 + drift) % HIVE_H));
+      const x = baseX + (animate ? Math.sin(sec * 0.7 + i * 1.9) * 10 : 0);
+      const a = animate ? 0.18 + 0.26 * (0.5 + 0.5 * Math.sin(sec * 1.6 + i * 2.3)) : 0.28;
+      shapes.push({
+        kind: "circle",
+        center: [Number(x.toFixed(1)), Number(y.toFixed(1))],
+        radius: i % 3 === 0 ? 1.8 : 1.2,
+        fill: "#F1CB7E" + alphaHex(a),
+      });
+    }
+  }
+
+  /** Idle diorama shapes shown before a board is started (or when empty). */
+  function buildIdleHiveShapes(now, animate) {
+    const sec = animate ? now / 1000 : 0;
+    /** @type {any[]} */
+    const shapes = [];
+    pushHiveBackdrop(shapes, sec, animate);
+
+    const cx = HIVE_W / 2;
+    const cy = HIVE_H / 2;
+    const breathe = animate ? 0.5 + 0.5 * Math.sin(sec * 1.4) : 0.5;
+
+    // Gentle hearth aura rings.
+    shapes.push({
+      kind: "circle",
+      center: [cx, cy],
+      radius: 44 + breathe * 12,
+      stroke: "#E3B564" + alphaHex(0.08 + (1 - breathe) * 0.14),
+      strokeWidth: 1.1,
+    });
+    shapes.push({
+      kind: "circle",
+      center: [cx, cy],
+      radius: 33 + breathe * 4,
+      stroke: "#D7A144" + alphaHex(0.18 + breathe * 0.16),
+      strokeWidth: 1.0,
+    });
+
+    // Subtle flight loops (like warm dotted garden trails).
+    AMBIENT_BEES.forEach((cfg) => {
+      const pts = [];
+      for (let k = 0; k <= 16; k++) {
+        const ang = (k / 16) * Math.PI * 2;
+        const px = cfg.cx + Math.sin(ang) * cfg.rx;
+        const py = cfg.cy + Math.sin(2 * ang) * cfg.ry * 0.55;
+        pts.push((k === 0 ? "M" : "L") + px.toFixed(1) + " " + py.toFixed(1));
+      }
+      shapes.push({
+        kind: "path",
+        d: pts.join("") + "Z",
+        stroke: "#D7A14424",
+        strokeWidth: 0.9,
+        dash: [2.5, 6],
+        dashOffset: animate ? -((sec * 10) % 8.5) : 0,
+        cap: "round",
+      });
+    });
+
+    // Central resting queen-comb cluster.
+    const ringR = 26;
+    for (let k = 0; k < 6; k++) {
+      const a = (Math.PI / 3) * k - Math.PI / 2;
+      const hx = cx + ringR * Math.cos(a);
+      const hy = cy + ringR * Math.sin(a);
+      shapes.push({
+        kind: "polygon",
+        points: hexPoly(hx, hy, 12.5),
+        fill: "#2A2014",
+        stroke: "#C99A4559",
+        strokeWidth: 1.0,
+        join: "round",
+      });
+    }
+    shapes.push({
+      kind: "polygon",
+      points: hexPoly(cx, cy, 19),
+      fill: "#362711",
+      stroke: C.honeyBright,
+      strokeWidth: 1.6,
+      join: "round",
+    });
+    shapes.push({ kind: "circle", center: [cx, cy], radius: 4.5 + breathe * 1.1, fill: C.honeyPale });
+
+    // Ambient buzzing worker bees with soft pollen trails.
+    AMBIENT_BEES.forEach((cfg, idx) => {
+      for (let tail = 3; tail >= 1; tail--) {
+        const tp = ambientBeePos(cfg, sec - tail * 0.22);
+        shapes.push({
+          kind: "circle",
+          center: [Number(tp.x.toFixed(1)), Number(tp.y.toFixed(1))],
+          radius: Number((1.1 + (3 - tail) * 0.35).toFixed(1)),
+          fill: "#F1CB7E" + alphaHex(0.14 + (3 - tail) * 0.12),
+        });
+      }
+      const p = ambientBeePos(cfg, sec);
+      pushBee(shapes, p.x, p.y, p.dx, p.dy, sec, idx + 1, cfg.scale, false);
+    });
+
+    return shapes;
+  }
+
   function buildHiveShapes(snap, now, phase, animate, reduced) {
     const members = Array.isArray(snap.members) ? snap.members : [];
     const graph = Array.isArray(snap.graph) ? snap.graph : [];
     const pos = layoutHive(members);
+    const sec = animate ? now / 1000 : 0;
     /** @type {any[]} */
     const shapes = [];
 
-    // 1. Honeycomb tiling (faint hex borders, not a solid fill).
-    shapes.push({ kind: "path", d: honeycombPath(), stroke: C.edgeIdle, strokeWidth: 0.7 });
+    // 1. Cozy beeswax backdrop, light pools, honeycomb lattice, nectar cells & pollen motes.
+    pushHiveBackdrop(shapes, sec, animate);
+
+    // 1b. Two quiet ambient bees cruising the background so the hive stays alive when idle.
+    AMBIENT_BEES.slice(0, 2).forEach((cfg, idx) => {
+      const p = ambientBeePos(cfg, sec);
+      pushBee(shapes, p.x, p.y, p.dx, p.dy, sec, idx + 5, cfg.scale * 0.78, false);
+    });
 
     // 2. Structural spokes coordinator -> every member (faint).
     const coord = pos.get("coordinator");
@@ -347,7 +574,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    // 5. A bee dot tracing the author -> mentioned target edge for each new post.
+    // 5. A fluttering bee tracing the author -> mentioned target edge for each new post.
     if (animate && pulseActive && pulse) {
       const a = pos.get(pulse.author);
       const b = pulse.target ? pos.get(pulse.target) : null;
@@ -356,13 +583,14 @@ module.exports = plugin.defineWindow((ctx) => {
         const t = ((now - pulse.start) % BEE_RUN_MS) / BEE_RUN_MS;
         const p1 = pointAt(g, a, b, t);
         const p2 = pointAt(g, a, b, (t + 0.96) % 1);
-        shapes.push({ kind: "circle", center: [Number(p1.x.toFixed(1)), Number(p1.y.toFixed(1))], radius: 3.4, fill: C.honeyPale });
+        const pNext = pointAt(g, a, b, Math.min(1, t + 0.02));
         shapes.push({
           kind: "circle",
           center: [Number(p2.x.toFixed(1)), Number(p2.y.toFixed(1))],
           radius: 2.1,
           fill: "#F1CB7E73",
         });
+        pushBee(shapes, p1.x, p1.y, pNext.x - p1.x, pNext.y - p1.y, sec, 9, 1.05, true);
       }
     }
 
@@ -429,6 +657,26 @@ module.exports = plugin.defineWindow((ctx) => {
     return ui.row({ key: "sb-legend", gap: 10, wrap: true, align: "center" }, chips);
   }
 
+  function renderIdleHive(now) {
+    if (typeof ui.canvas !== "function") return null;
+    const animate = !reducedMotion;
+    const shapes = buildIdleHiveShapes(now, animate);
+    return ui.col({ key: "sb-hive-idle", gap: 6 }, [
+      eyebrow("sb-hive-idle-eyebrow", "Apiary · Idle"),
+      ui.box({ key: "sb-hive-idle-frame", w: "full", pad: 0, radius: 8, fill: C.hiveCanvasBg, border: C.cardLine, clip: 8 }, [
+        ui.canvas({
+          key: "sb-hive-idle-canvas",
+          w: "full",
+          h: HIVE_H,
+          viewBox: [HIVE_W, HIVE_H],
+          shapes,
+          role: "img",
+          label: "Idle swarm hive animation with buzzing ambient bees and glowing honeycomb cells",
+        }),
+      ]),
+    ]);
+  }
+
   function renderHive(snap, now) {
     const members = (Array.isArray(snap.members) ? snap.members : []).filter(Boolean);
     if (!members.length) return null;
@@ -438,7 +686,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const shapes = buildHiveShapes(snap, now, phase, animate, reducedMotion);
     return ui.col({ key: "sb-hive", gap: 6 }, [
       eyebrow("sb-hive-eyebrow", "Hive · " + members.length),
-      ui.box({ key: "sb-hive-frame", w: "full", pad: 0, radius: 8, fill: C.card, border: C.cardLine, clip: 8 }, [
+      ui.box({ key: "sb-hive-frame", w: "full", pad: 0, radius: 8, fill: C.hiveCanvasBg, border: C.cardLine, clip: 8 }, [
         ui.canvas({
           key: "sb-hive-canvas",
           w: "full",
@@ -512,10 +760,12 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
       );
     } else if (!snap || snap.empty || (!snap.board && !(Array.isArray(snap.members) && snap.members.length))) {
+      const idleHive = renderIdleHive(Date.now());
+      if (idleHive) children.push(idleHive);
       children.push(
-        ui.col({ key: "sb-empty", gap: 4, mt: 8 }, [
+        ui.col({ key: "sb-empty", gap: 4, mt: 4 }, [
           ui.text("No active board", { key: "sb-empty-title", size: 13, weight: 650, color: "text-strong" }),
-          ui.text("Run /swarm-board in chat to start one. The panel fills in as the swarm begins working.", {
+          ui.text("Run /swarm-board in chat to wake the hive. Ambient bees keep patrolling while idle.", {
             key: "sb-empty-text",
             size: 12,
             color: "text-weak",
@@ -676,9 +926,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function animateNeeded() {
-    if (reducedMotion) return false;
-    const snap = info && info.snapshot;
-    return !!(snap && Array.isArray(snap.members) && snap.members.length > 0);
+    return !reducedMotion;
   }
 
   contrib = ctx.AddPanel({

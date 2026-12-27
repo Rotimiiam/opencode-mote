@@ -102,17 +102,20 @@ function wait(ms) {
   assert.equal(canvases1.length, 1, "one hive canvas rendered");
   assert.deepEqual(canvases1[0].props.viewBox, [450, 250], "viewBox is [width, height] per opencode.d.ts");
   const shapes1 = canvases1[0].props.shapes;
-  assert.ok(Array.isArray(shapes1) && shapes1.length > 5, "canvas has shapes");
-  assert.ok(shapes1[0].kind === "path" && shapes1[0].stroke && !shapes1[0].fill, "honeycomb uses stroke not fill");
+  assert.ok(Array.isArray(shapes1) && shapes1.length > 20, "canvas has backdrop, honeycomb, nectar cells, bees, and graph shapes");
+  assert.ok(shapes1[0].kind === "rect" && shapes1[0].fill === "#1D160F", "cozy beeswax backdrop rect rendered");
+  const combPath = shapes1.find((s) => s.kind === "path" && !Array.isArray(s.dash) && typeof s.d === "string" && s.d.length > 200);
+  assert.ok(combPath && combPath.stroke && !combPath.fill, "honeycomb uses stroke not fill");
 
   const polys = shapes1.filter((s) => s.kind === "polygon");
-  assert.equal(polys.length, 3, "3 member hexagons (coordinator + 2)");
+  // 14 nectar cells + 3 member hexagons = 17
+  assert.ok(polys.length >= 17, "nectar cells + 3 member hexagons rendered");
   const dashed = shapes1.filter((s) => s.kind === "path" && Array.isArray(s.dash));
   assert.equal(dashed.length, 1, "one animated mention edge");
   assert.ok(typeof dashed[0].strokeWidth === "number" && dashed[0].width === undefined, "dashed path uses strokeWidth");
   assert.ok(dashed[0].dashOffset < 0, "dashOffset is negative (flowing)");
 
-  // New post arrives -> pulse + bee dot on second render.
+  // New post arrives -> pulse + fluttering bee on second render.
   snapshot = {
     ...snapshot,
     posts: [
@@ -141,13 +144,23 @@ function wait(ms) {
   const halos = shapes2.filter((s) => s.kind === "circle" && s.stroke === "#E3B564");
   assert.equal(halos.length, 1, "pulse halo on the new author node");
   const bee = shapes2.filter((s) => s.kind === "circle" && s.fill === "#F1CB7E");
-  assert.equal(bee.length, 1, "bee dot tracing the new edge");
+  assert.ok(bee.length >= 3, "ambient bees + tracing bee rendered");
 
-  // Reduced motion: no dashes animation (dashOffset 0) and no bee dot.
+  // Reduced motion: no dashes animation (dashOffset 0).
   const tree3 = spec.render({ reducedMotion: true });
   const shapes3 = walk(tree3, (n) => n.kind === "canvas")[0].props.shapes;
   const d3 = shapes3.filter((s) => s.kind === "path" && Array.isArray(s.dash));
   assert.ok(d3.every((s) => s.dashOffset === 0), "reduced motion freezes dashes");
+
+  // Empty/idle board still renders the living cozy hive diorama.
+  snapshot = { board: null, empty: true, members: [], posts: [], tasks: [], claims: [], graph: [], boardUrl: "" };
+  btn.props.onPress();
+  await wait(60);
+  const treeIdle = spec.render({ reducedMotion: false });
+  const idleCanvases = walk(treeIdle, (n) => n.kind === "canvas" && n.props.key === "sb-hive-idle-canvas");
+  assert.equal(idleCanvases.length, 1, "idle hive diorama canvas rendered when no board");
+  assert.deepEqual(idleCanvases[0].props.viewBox, [450, 250], "idle canvas viewBox is [width, height]");
+  assert.ok(idleCanvases[0].props.shapes.length > 30, "idle hive has backdrop, nectar cells, hearth, and ambient bees");
 
   assert.ok(refreshCount >= 2, "contrib.Refresh called after polls");
   console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes1.length + "/" + shapes2.length);
