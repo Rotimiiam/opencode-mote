@@ -13,6 +13,12 @@ module.exports = plugin.defineWindow((ctx) => {
   let Layout = null;
   let System = null;
   let Store = null;
+  let Server = null;
+  try {
+    Server = ctx.GetService("Server");
+  } catch {
+    Server = null;
+  }
   try {
     Layout = ctx.GetService("Layout");
   } catch {
@@ -48,13 +54,32 @@ module.exports = plugin.defineWindow((ctx) => {
 
   async function poll() {
     if (disposed) return;
+    let ok = false;
+    // Primary: server RPC to the plugin (Psychoscript has no fetch global).
     try {
-      const res = await fetch(GUI_INFO_URL);
-      if (!res.ok) throw new Error("HTTP " + res.status);
-      info = await res.json();
-      infoError = null;
-    } catch (err) {
-      infoError = err && err.message ? String(err.message) : String(err);
+      if (Server && typeof Server.RpcAsync === "function") {
+        const res = await Server.RpcAsync("local.opencode-swarm-board", "getSnapshot", {}, {});
+        const out = (res && (res.json ?? res.output)) ?? res;
+        const snap = out && out.snapshot ? out.snapshot : out;
+        if (snap && typeof snap === "object") {
+          info = { snapshot: snap, board: snap.board ?? null, url: snap.boardUrl || null };
+          infoError = null;
+          ok = true;
+        }
+      }
+    } catch {
+      // fall through to fetch fallback
+    }
+    if (!ok) {
+      try {
+        const res = await fetch(GUI_INFO_URL);
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        info = await res.json();
+        infoError = null;
+        ok = true;
+      } catch (err) {
+        infoError = err && err.message ? String(err.message) : String(err);
+      }
     }
     if (contrib && typeof contrib.Refresh === "function") {
       try {

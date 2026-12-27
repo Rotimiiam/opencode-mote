@@ -33,7 +33,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
   let boardUrl: string | null = null;
   if (config.httpEnabled !== false) {
     try {
-      boardUrl = await httpServer.start(config.httpPort ?? 6199);
+      boardUrl = await httpServer.start(config.httpPort ?? 6199); sharedBoardUrl = boardUrl;
     } catch {
       boardUrl = null;
     }
@@ -327,6 +327,88 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
 
 export const server = swarmBoardPlugin;
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function standardSchema<T>(validate: (value: unknown) => string | null) {
+  return {
+    "~standard": {
+      version: 1 as const,
+      vendor: "opencode-swarm-board",
+      validate(value: unknown): { value: T } | { issues: readonly { message: string }[] } {
+        const issue = validate(value);
+        return issue ? { issues: [{ message: issue }] } : { value: value as T };
+      },
+    },
+  };
+}
+
+export const SWARM_RPC_DEF = {
+  id: "local.opencode-swarm-board",
+  methods: {
+    getSnapshot: {
+      input: standardSchema<Record<string, unknown>>((v) => (isPlainObject(v) ? null : "input must be an object")),
+      output: standardSchema<Record<string, unknown>>((v) => (isPlainObject(v) ? null : "output must be an object")),
+    },
+    getBoardInfo: {
+      input: standardSchema<Record<string, unknown>>((v) => (isPlainObject(v) ? null : "input must be an object")),
+      output: standardSchema<Record<string, unknown>>((v) => (isPlainObject(v) ? null : "output must be an object")),
+    },
+  },
+};
+
+let sharedStore: BoardStore | null = null;
+let sharedManager: SwarmManager | null = null;
+let sharedBoardUrl: string | null = null;
+
+function ensureSharedRuntime(worktreeHint?: string) {
+  if (!sharedStore) {
+    const hint =
+      typeof worktreeHint === "string" && worktreeHint ? worktreeHint : process.cwd();
+    sharedStore = new BoardStore(hint);
+    sharedManager = new SwarmManager(sharedStore, {
+      session: {
+        async create() {
+          throw new Error("session client unavailable in RPC runtime");
+        },
+      },
+    } as SessionClient, hint);
+  }
+  return { store: sharedStore, manager: sharedManager! };
+}
+
+const rpcHandlers = {
+  getSnapshot: async (_input: unknown) => {
+    try {
+      const { store, manager } = ensureSharedRuntime();
+      const boardId = manager.getActiveBoardId() ?? store.getLatestBoard()?.id;
+      if (!boardId) {
+        return { board: null, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+      }
+      const snap = store.getSnapshot(boardId, 50);
+      return { ...(snap ?? {}), boardUrl: sharedBoardUrl ?? "" };
+    } catch {
+      return { board: null, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+    }
+  },
+  getBoardInfo: async (_input: unknown) => {
+    try {
+      const { store } = ensureSharedRuntime();
+      const latest = store.getLatestBoard();
+      return {
+        url: sharedBoardUrl ?? "",
+        token: "",
+        boardId: latest?.id ?? "",
+        title: latest?.title ?? "",
+        status: latest?.status ?? "",
+      };
+    } catch {
+      return { url: sharedBoardUrl ?? "", token: "", boardId: "", title: "", status: "" };
+    }
+  },
+};
+
 const KNOWN_ROLES = new Set([
   "explorer",
   "librarian",
@@ -370,7 +452,7 @@ async function setupV2(ctx: any) {
   const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
   let boardUrl: string | null = null;
   try {
-    boardUrl = await httpServer.start(6199);
+    boardUrl = await httpServer.start(6199); sharedBoardUrl = boardUrl;
   } catch {
     boardUrl = null;
   }
@@ -614,6 +696,7 @@ const plugin = {
   id: "opencode-swarm-board",
   setup: (context: any) => setupV2(context),
   server: (input: any, options: any) => swarmBoardPlugin(input, options),
+  rpc: rpcHandlers,
 };
 
 export default plugin;
