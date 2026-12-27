@@ -363,6 +363,7 @@ function standardSchema<T>(validate: (value: unknown) => string | null) {
 
 export const SWARM_RPC_DEF = {
   id: "local.opencode-swarm-board",
+  events: {},
   methods: {
     getSnapshot: {
       input: standardSchema<Record<string, unknown>>((v) => (isPlainObject(v) ? null : "input must be an object")),
@@ -475,12 +476,15 @@ async function setupV2(ctx: any) {
   }
 
   try {
-    const rpcReg = await ctx?.rpc?.register?.(SWARM_RPC_DEF, rpcHandlers);
-    if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
-      registrations.push(rpcReg);
+    const rpcApi = ctx?.rpc;
+    if (rpcApi && typeof rpcApi.register === "function") {
+      const rpcReg = await rpcApi.register(SWARM_RPC_DEF, rpcHandlers);
+      if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
+        registrations.push(rpcReg);
+      }
     }
-  } catch {
-    // RPC registration is optional; GUI falls back to HTTP gui-info.
+  } catch (err) {
+    console.warn("[swarm-board] rpc register failed", String((err as any)?.message ?? err));
   }
 
   const runTool = async (name: string, input: any, tctx: any): Promise<string> => {
