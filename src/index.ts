@@ -39,6 +39,16 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
     }
   }
 
+  let rpcCleanup: (() => void | Promise<void>) | undefined;
+  try {
+    const rpcReg = await (input as any)?.rpc?.register?.(SWARM_RPC_DEF, rpcHandlers);
+    if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
+      rpcCleanup = () => rpcReg.dispose();
+    }
+  } catch {
+    // RPC registration is optional; GUI falls back to HTTP gui-info.
+  }
+
   return {
     tool: {
       swarm_start: {
@@ -319,6 +329,13 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
     },
 
     dispose: async () => {
+      if (rpcCleanup) {
+        try {
+          await rpcCleanup();
+        } catch {
+          // ignore RPC cleanup errors
+        }
+      }
       await httpServer.stop();
       store.close();
     },
@@ -455,6 +472,15 @@ async function setupV2(ctx: any) {
     boardUrl = await httpServer.start(6199); sharedBoardUrl = boardUrl;
   } catch {
     boardUrl = null;
+  }
+
+  try {
+    const rpcReg = await ctx?.rpc?.register?.(SWARM_RPC_DEF, rpcHandlers);
+    if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
+      registrations.push(rpcReg);
+    }
+  } catch {
+    // RPC registration is optional; GUI falls back to HTTP gui-info.
   }
 
   const runTool = async (name: string, input: any, tctx: any): Promise<string> => {
