@@ -1788,7 +1788,7 @@ module.exports = plugin.defineWindow((ctx) => {
     e.stateStartTime = now;
     e.stateDuration = 3200 + Math.random() * 1400;
     e.awakeUntil = now + 2600;
-    blobPhysics.bubble = { role, text: pickQuote(role), until: now + 2000 };
+    blobPhysics.bubble = { role, text: pickQuote(role), until: now + 2000, index };
   }
 
   function triggerAllBlobs() {
@@ -2592,7 +2592,8 @@ module.exports = plugin.defineWindow((ctx) => {
             ? "standby // idle"
             : "active // " + workingCount + " working";
 
-    const bubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
+    const rawBubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
+    const bubble = rawBubble && (rawBubble.index == null || panelRoster.some((b) => b._idx === rawBubble.index)) ? rawBubble : null;
     const bubbleRow = bubble
       ? ui.row({ key: "sb-amo-bubble", w: "full", justify: "center" }, [
           ui.row({ key: "sb-amo-bubble-pill", gap: 4, align: "center", px: 8, py: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line2, radius: 12 }, [
