@@ -29,6 +29,7 @@ const fakeUi = {
   badge: (props) => node("badge", props),
   icon: (name, props) => node("icon", { name, ...(props || {}) }),
   image: (props, fallback) => node("image", props || {}, fallback ? (Array.isArray(fallback) ? fallback : [fallback]) : []),
+  spacer: (props) => node("spacer", props || {}),
 };
 
 const origLoad = Module._load;

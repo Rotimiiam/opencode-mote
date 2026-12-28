@@ -8,15 +8,73 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const BOOST_ANIM_MS = 66;
+const BOOST_ANIM_MS = 16;
 const BOOST_DURATION_MS = 5000;
-const ACTIVE_ANIM_MS = 50;
+const ACTIVE_ANIM_MS = 33;
+const IDLE_ANIM_MS = 33;
 const STALE_WORKING_MS = 20 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
 
 // Logical canvas space for the hive graph (the host scales it to the panel width).
+const MOTE_LOGO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="300 236 400 400" width="400" height="400">
+  <!-- Blob Outline (amber #f59e0b) -->
+  <path d="M 556 588 L 415 588 C 355 588 340 530 352 465 C 368 370 420 285 512 285 C 604 285 656 370 672 465 C 684 530 669 588 609 588 L 585 588" fill="none" stroke="#f59e0b" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Eyes (white) -->
+  <circle cx="456" cy="412" r="18" fill="#ffffff" />
+  <circle cx="546" cy="412" r="18" fill="#ffffff" />
+
+  <!-- Left Circuit Nodes (amber) -->
+  <line x1="412" y1="494" x2="314" y2="430" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="314" cy="430" r="13" fill="#f59e0b" />
+  <line x1="412" y1="494" x2="328" y2="570" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="328" cy="570" r="13" fill="#f59e0b" />
+  <circle cx="412" cy="494" r="16" fill="#f59e0b" />
+
+  <!-- Top-Right Circuit Node (amber) -->
+  <line x1="576" y1="364" x2="652" y2="288" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="576" cy="364" r="15" fill="#f59e0b" />
+  <circle cx="652" cy="288" r="15" fill="#f59e0b" />
+  <circle cx="608" cy="282" r="7" fill="#f59e0b" />
+  <circle cx="656" cy="336" r="7" fill="#f59e0b" />
+
+  <!-- Right Circuit Node (white) -->
+  <line x1="572" y1="518" x2="688" y2="404" stroke="#ffffff" stroke-width="10" stroke-linecap="round" />
+  <circle cx="606" cy="484" r="14" fill="#ffffff" />
+  <circle cx="688" cy="404" r="12" fill="#ffffff" />
+  <circle cx="520" cy="520" r="8" fill="#ffffff" />
+  <circle cx="608" cy="520" r="8" fill="#ffffff" />
+
+  <!-- Bottom-Right Circuit Node (amber) -->
+  <path d="M 556 588 C 566 588 570 578 570 564 L 570 520" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="570" cy="520" r="15" fill="#f59e0b" />
+  <circle cx="562" cy="472" r="7" fill="#f59e0b" />
+
+
+</svg>
+`;
+const MOTE_WORDMARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="314 636 390 110" width="390" height="110">
+  <!-- MOTE Wordmark -->
+  <g transform="translate(0, 12)">
+    <!-- M -->
+    <path d="M 326 720 L 326 636 L 366 686 L 406 636 L 406 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="358" y="714" width="16" height="16" fill="#f59e0b" />
+
+    <!-- O -->
+    <circle cx="486" cy="678" r="42" fill="none" stroke="#ffffff" stroke-width="16" />
+
+    <!-- T -->
+    <path d="M 548 636 L 584 636 M 584 636 L 584 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" />
+    <rect x="596" y="628" width="16" height="16" fill="#f59e0b" />
+
+    <!-- E -->
+    <path d="M 692 636 L 644 636 L 644 720 L 692 720 M 644 678 L 680 678" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="676" y="670" width="16" height="16" fill="#f59e0b" />
+  </g>
+</svg>
+`;
 const HIVE_W = 450;
 const HIVE_H = 300;
 
@@ -69,6 +127,12 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {
     Tabs = null;
   }
+  let Images = null;
+  try {
+    Images = ctx.GetService("Images");
+  } catch {
+    Images = null;
+  }
 
   const settingsStore = Store ? Store.Value("settings", { sidebarShow: true }) : null;
 
@@ -86,6 +150,35 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  let logoImageId = null;
+  let logoTried = false;
+  function ensureLogoImage() {
+    if (logoTried) return logoImageId;
+    logoTried = true;
+    try {
+      if (Images && typeof Images.FromSvg === "function") logoImageId = Images.FromSvg(MOTE_LOGO_SVG) || null;
+      if (!logoImageId && Images && typeof Images.Load === "function") logoImageId = Images.Load("assets/mote-logo.svg") || null;
+    } catch {
+      logoImageId = null;
+    }
+    return logoImageId;
+  }
+
+  let wordmarkImageId = null;
+  let wordmarkTried = false;
+  function ensureWordmarkImage() {
+    if (wordmarkTried) return wordmarkImageId;
+    wordmarkTried = true;
+    try {
+      if (Images && typeof Images.FromSvg === "function") wordmarkImageId = Images.FromSvg(MOTE_WORDMARK_SVG) || null;
+      if (!wordmarkImageId && Images && typeof Images.Load === "function") wordmarkImageId = Images.Load("assets/mote-wordmark.svg") || null;
+    } catch {
+      wordmarkImageId = null;
+    }
+    return wordmarkImageId;
+  }
+
+  let panelActive = true;
   let info = null;
   let infoError = null;
   let lastRpcDiag = "";
@@ -2576,9 +2669,9 @@ module.exports = plugin.defineWindow((ctx) => {
           ],
         },
       });
-      // Localized 10x10 halftone dot cluster ONLY inside active card near contact point.
-      const step = 10;
-      const dotMaxR = glowR * 0.92;
+      // Localized halftone dot cluster ONLY inside active card near contact point.
+      const step = 14;
+      const dotMaxR = Math.min(glowR * 0.85, 110);
       const minX = 6;
       const maxX = pw - 6;
       const minY = 6;
@@ -3205,6 +3298,20 @@ module.exports = plugin.defineWindow((ctx) => {
     const pillBorder =
       mode === "error" ? blobAlpha(AMO.red, 0.7) : mode === "idle" ? blobAlpha(AMO.amber, 0.6) : pillColor;
     const pillFill = mode === "error" ? "#0A0A0AE6" : "#000000D9";
+    const logoImage = ensureLogoImage();
+    if (logoImage && Images && typeof Images.State === "function") {
+      try { Images.State(logoImage); } catch { /* ignore */ }
+    }
+    const wordmarkImage = ensureWordmarkImage();
+    if (wordmarkImage && Images && typeof Images.State === "function") {
+      try { Images.State(wordmarkImage); } catch { /* ignore */ }
+    }
+    const titleNode = wordmarkImage
+      ? ui.image({ key: "sb-amo-title-img", image: wordmarkImage, w: 57, h: 16, fit: "contain" })
+      : ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF" });
+    const logoNode = logoImage
+      ? ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover", placeholder: "#000000" })
+      : ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover", placeholder: "#000000" });
     const logoA = logoAnim(mode, tSec);
     const header = ui.box(
       {
@@ -3253,16 +3360,11 @@ module.exports = plugin.defineWindow((ctx) => {
                 rotate: logoA.rotate,
               },
               [
-                ui.image({
-                  key: "sb-amo-logo-img",
-                  src: "assets/mote-logo.svg",
-                  w: 26,
-                  h: 26,
-                  fit: "cover",
-                }),
+                logoNode,
               ],
             ),
-            ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF", grow: 1 }),
+            titleNode,
+            ui.spacer({ key: "sb-amo-title-spacer", grow: 1 }),
             ui.row(
               {
                 key: "sb-amo-status-pill",
@@ -3814,6 +3916,7 @@ module.exports = plugin.defineWindow((ctx) => {
           setTimeout(() => { if (!disposed) poll(); }, 0);
         }
         reducedMotion = !!(view && view.reducedMotion);
+        if (props && typeof props.active === "boolean") panelActive = props.active;
         if (props && Number.isFinite(props.width) && props.width > 0) PANEL_W = props.width;
         if (props && Number.isFinite(props.height) && props.height > 0) PANEL_H = props.height;
         if (preferNative) return renderBlobsPanel();
@@ -4047,12 +4150,14 @@ module.exports = plugin.defineWindow((ctx) => {
   function currentAnimDelay() {
     if (reducedMotion || paused) return 5000;
     if (Date.now() < boostUntil) return BOOST_ANIM_MS;
+    let mode = "idle";
     try {
-      const mode = blobModeFromSnapshot((info && info.snapshot) || null, Date.now());
-      if (mode === "working") return ACTIVE_ANIM_MS;
+      mode = blobModeFromSnapshot((info && info.snapshot) || null, Date.now());
     } catch {
-      // fall through
+      mode = "idle";
     }
+    if (mode === "working") return ACTIVE_ANIM_MS;
+    if (panelActive) return IDLE_ANIM_MS;
     return IDLE_SLEEP_MS;
   }
 

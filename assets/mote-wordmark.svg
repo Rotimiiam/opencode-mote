@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="314 636 390 110" width="390" height="110">
+  <!-- MOTE Wordmark -->
+  <g transform="translate(0, 12)">
+    <!-- M -->
+    <path d="M 326 720 L 326 636 L 366 686 L 406 636 L 406 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="358" y="714" width="16" height="16" fill="#f59e0b" />
+
+    <!-- O -->
+    <circle cx="486" cy="678" r="42" fill="none" stroke="#ffffff" stroke-width="16" />
+
+    <!-- T -->
+    <path d="M 548 636 L 584 636 M 584 636 L 584 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" />
+    <rect x="596" y="628" width="16" height="16" fill="#f59e0b" />
+
+    <!-- E -->
+    <path d="M 692 636 L 644 636 L 644 720 L 692 720 M 644 678 L 680 678" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="676" y="670" width="16" height="16" fill="#f59e0b" />
+  </g>
+</svg>
