@@ -418,6 +418,7 @@ module.exports = plugin.defineWindow((ctx) => {
     get info() { return info; },
     get reducedMotion() { return reducedMotion; },
     get paused() { return paused; },
+    get pulse() { return pulse; },
     get panelW() { return PANEL_W; },
     get panelH() { return PANEL_H; },
     get membersExpanded() { return membersExpanded; },

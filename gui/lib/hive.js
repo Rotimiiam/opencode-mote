@@ -2,6 +2,7 @@ const ui = require("@opencode/ui");
 const { C } = require("./constants.js");
 const { alphaHex, roleTitle, roleInitials, fmtTime, toneFor, stopsOf } = require("./util.js");
 
+const BEE_RUN_MS = 1150;
 const HIVE_W = 450;
 const HIVE_H = 300;
 
@@ -98,7 +99,8 @@ function createHive(S) {
     };
   }
 
-  function ellipsePtsTf(P, lx, ly, rx, ry, rot) {
+    function ellipsePtsTf(o) {
+  const { P, lx, ly, rx, ry, rot } = o;
     const cr = Math.cos(rot || 0);
     const sr = Math.sin(rot || 0);
     const out = [];
@@ -110,7 +112,6 @@ function createHive(S) {
     }
     return out;
   }
-
   function cellGradient(state, cx, cy, r) {
     const table = {
       queen: [[0, "#FFF7CC"], [0.35, "#FBBF24"], [0.78, "#D97706"], [1, "#7C2D12"]],
@@ -131,7 +132,8 @@ function createHive(S) {
     };
   }
 
-  function rimGradient(state, x1, y1, x2, y2) {
+  function rimGradient(o) {
+    const { state, x1, y1, x2, y2 } = o;
     let st;
     if (state === "queen") st = [[0, "#FFF3C4"], [0.45, "#F59E0B"], [1, "#7C2D12"]];
     else if (state === "pollinated") st = [[0, "#BBF7D0"], [0.45, "#22C55E"], [1, "#14532D"]];
@@ -143,17 +145,71 @@ function createHive(S) {
   }
 
   /** Photoreal-ish honeycomb cell: drop shadow, wax bevel rim, glossy honey fill, glints, state marks. */
-  function pushCell(shapes, cx, cy, r, state) {
+  const GLOSS_CELL_STATES = new Set(["queen", "active", "pollinated", "queued"]);
+
+  function pushCellGloss(o) {
+    const { shapes, cx, cy, r } = o;
+    const p0 = tf(cx - r * 0.74, cy - r * 0.16);
+    const pc = tf(cx - r * 0.62, cy - r * 0.66);
+    const p1 = tf(cx - r * 0.12, cy - r * 0.86);
+    shapes.push({
+      kind: "path",
+      d: "M " + p0[0] + " " + p0[1] + " Q " + pc[0] + " " + pc[1] + " " + p1[0] + " " + p1[1],
+      stroke: "#FFFFFF66",
+      strokeWidth: 3.2,
+      cap: "round",
+    });
+    shapes.push({ kind: "circle", center: tf(cx + r * 0.32, cy + r * 0.3), radius: 2.1, fill: "#FFFFFF3D" });
+    shapes.push({ kind: "circle", center: tf(cx - r * 0.25, cy + r * 0.45), radius: 1.3, fill: "#FFFFFF33" });
+  }
+
+  function pushCellKilledMark(o) {
+    const { shapes, cx, cy } = o;
+    shapes.push({ kind: "line", from: tf(cx - 9, cy - 9), to: tf(cx + 9, cy + 9), color: "#A1A1AACC", width: 2.4, cap: "round" });
+    shapes.push({ kind: "line", from: tf(cx + 9, cy - 9), to: tf(cx - 9, cy + 9), color: "#A1A1AACC", width: 2.4, cap: "round" });
+  }
+
+  function pushCellPollinatedMark(o) {
+    const { shapes, cx, cy } = o;
+    const a = tf(cx - 7, cy);
+    const b = tf(cx - 2, cy + 5);
+    const c = tf(cx + 8, cy - 6);
+    shapes.push({
+      kind: "path",
+      d: "M " + a[0] + " " + a[1] + " L " + b[0] + " " + b[1] + " L " + c[0] + " " + c[1],
+      stroke: "#D1FAE5",
+      strokeWidth: 2.6,
+      cap: "round",
+      join: "round",
+    });
+  }
+
+  function pushCellQueenCrown(o) {
+    const { shapes, cx, cy, r } = o;
+    const pts = [
+      tf(cx - 12, cy - r - 6), tf(cx - 14, cy - r - 15), tf(cx - 7, cy - r - 10),
+      tf(cx, cy - r - 18), tf(cx + 7, cy - r - 10), tf(cx + 14, cy - r - 15), tf(cx + 12, cy - r - 6),
+    ];
+    shapes.push({ kind: "polygon", points: pts, fill: "#FDE68A", stroke: "#B45309", strokeWidth: 1, join: "round" });
+  }
+
+  function pushCellMark(o) {
+    if (o.state === "killed") pushCellKilledMark(o);
+    else if (o.state === "pollinated") pushCellPollinatedMark(o);
+    else if (o.state === "queen") pushCellQueenCrown(o);
+  }
+
+  function pushCell(o) {
+    const { shapes, cx, cy, r, state } = o;
     const t = tf(cx, cy);
     const tx = t[0];
     const ty = t[1];
-
     shapes.push({ kind: "polygon", points: hexPtsTf(cx, cy + 7, r + 6), fill: "#00000059" });
     shapes.push({ kind: "polygon", points: hexPtsTf(cx, cy + 5, r + 4), fill: "#00000080" });
     shapes.push({
       kind: "polygon",
       points: hexPtsTf(cx, cy, r + 4),
-      gradient: rimGradient(state, tx - r, ty - r, tx + r, ty + r),
+      gradient: rimGradient({ state, x1: tx - r, y1: ty - r, x2: tx + r, y2: ty + r }),
       stroke: "#120A03CC",
       strokeWidth: 1.1,
       join: "round",
@@ -167,140 +223,117 @@ function createHive(S) {
       strokeWidth: 1.4,
       join: "round",
     });
-
-    if (state === "queen" || state === "active" || state === "pollinated" || state === "queued") {
-      const p0 = tf(cx - r * 0.74, cy - r * 0.16);
-      const pc = tf(cx - r * 0.62, cy - r * 0.66);
-      const p1 = tf(cx - r * 0.12, cy - r * 0.86);
-      shapes.push({
-        kind: "path",
-        d: "M " + p0[0] + " " + p0[1] + " Q " + pc[0] + " " + pc[1] + " " + p1[0] + " " + p1[1],
-        stroke: "#FFFFFF66",
-        strokeWidth: 3.2,
-        cap: "round",
-      });
-      shapes.push({ kind: "circle", center: tf(cx + r * 0.32, cy + r * 0.3), radius: 2.1, fill: "#FFFFFF3D" });
-      shapes.push({ kind: "circle", center: tf(cx - r * 0.25, cy + r * 0.45), radius: 1.3, fill: "#FFFFFF33" });
-    }
-    if (state === "killed") {
-      shapes.push({ kind: "line", from: tf(cx - 9, cy - 9), to: tf(cx + 9, cy + 9), color: "#A1A1AACC", width: 2.4, cap: "round" });
-      shapes.push({ kind: "line", from: tf(cx + 9, cy - 9), to: tf(cx - 9, cy + 9), color: "#A1A1AACC", width: 2.4, cap: "round" });
-    }
-    if (state === "pollinated") {
-      const a = tf(cx - 7, cy);
-      const b = tf(cx - 2, cy + 5);
-      const c = tf(cx + 8, cy - 6);
-      shapes.push({
-        kind: "path",
-        d: "M " + a[0] + " " + a[1] + " L " + b[0] + " " + b[1] + " L " + c[0] + " " + c[1],
-        stroke: "#D1FAE5",
-        strokeWidth: 2.6,
-        cap: "round",
-        join: "round",
-      });
-    }
-    if (state === "queen") {
-      const pts = [
-        tf(cx - 12, cy - r - 6), tf(cx - 14, cy - r - 15), tf(cx - 7, cy - r - 10),
-        tf(cx, cy - r - 18), tf(cx + 7, cy - r - 10), tf(cx + 14, cy - r - 15), tf(cx + 12, cy - r - 6),
-      ];
-      shapes.push({ kind: "polygon", points: pts, fill: "#FDE68A", stroke: "#B45309", strokeWidth: 1, join: "round" });
-    }
+    if (GLOSS_CELL_STATES.has(state)) pushCellGloss(o);
+    pushCellMark(o);
   }
 
   /** Realistic-ish bee drawn from transformed local coordinates. */
-  function pushBee(shapes, bx, by, angle, sec, seed, scale, bright, isQueen) {
+  function pushBeeBody(o) {
+    const { shapes, P, EP, scale: s, bright, isQueen } = o;
+      // shadow
+      shapes.push({ kind: "polygon", points: EP({ lx: -2, ly: 14, rx: 22, ry: 6, rot: 0 }), fill: "#00000055" });
+
+      const abRx = isQueen ? 20 : 15;
+      const abRy = isQueen ? 10 : 7.6;
+      shapes.push({
+        kind: "polygon",
+        points: EP({ lx: -10, ly: 0.5, rx: abRx, ry: abRy, rot: 0 }),
+        gradient: {
+          kind: "radial",
+          center: P(-12, -2.5),
+          radius: abRx * 1.4 * s,
+          stops: stopsOf(bright || isQueen
+            ? [[0, "#FFF3C4"], [0.35, "#FBBF24"], [0.78, "#D97706"], [1, "#6B2408"]]
+            : [[0, "#FDE68A"], [0.45, "#F59E0B"], [1, "#7C2D12"]]),
+        },
+        stroke: "#2A150599",
+        strokeWidth: 1,
+      });
+      const stripeCount = isQueen ? 5 : 4;
+      for (let k = 0; k < stripeCount; k++) {
+        const sx = -2 - k * (isQueen ? 4.6 : 4.4);
+        const t = (sx + 10) / abRx;
+        if (Math.abs(t) >= 0.97) continue;
+        const hh = abRy * Math.sqrt(1 - t * t) * 0.86;
+        shapes.push({ kind: "line", from: P(sx, -hh), to: P(sx - 1.2, hh), color: "#2A1505", width: Number((2.4 * s).toFixed(1)), cap: "round" });
+      }
+      shapes.push({ kind: "polygon", points: EP({ lx: -12, ly: -3, rx: abRx * 0.52, ry: abRy * 0.3, rot: -0.2 }), fill: "#FFFFFF2E" });
+
+      // thorax
+      shapes.push({
+        kind: "polygon",
+        points: EP({ lx: 8, ly: 0, rx: isQueen ? 10.5 : 8.5, ry: isQueen ? 9.4 : 7.5, rot: 0 }),
+        gradient: { kind: "radial", center: P(6, -2), radius: 13 * s, stops: stopsOf([[0, "#FCD34D"], [0.5, "#B45309"], [1, "#451A03"]]) },
+      });
+  }
+
+  function pushBeeHead(o) {
+    const { shapes, P, EP, scale: s, isQueen } = o;
+      // legs
+      const legs = [
+        [P(11, 5), P(14, 13), P(18, 14)],
+        [P(7, 6), P(6, 14), P(9, 16)],
+        [P(3, 6), P(-1, 13), P(2, 16)],
+      ];
+      legs.forEach((pts) => {
+        shapes.push({ kind: "polyline", points: pts, color: "#3B2410E6", width: Number((1.5 * s).toFixed(1)), cap: "round", closed: false });
+      });
+      // head
+      const headR = (isQueen ? 8.6 : 6.4) * s;
+      shapes.push({
+        kind: "circle",
+        center: P(20, -0.5),
+        radius: headR,
+        gradient: { kind: "radial", center: P(18.5, -2.5), radius: 9.4 * s, stops: stopsOf([[0, "#A16207"], [0.55, "#3F2610"], [1, "#120A04"]]) },
+      });
+      shapes.push({ kind: "polygon", points: EP({ lx: 22, ly: -2, rx: isQueen ? 3.4 : 2.6, ry: isQueen ? 4.2 : 3.3, rot: 0 }), fill: "#140A03" });
+      shapes.push({ kind: "circle", center: P(21.2, -3), radius: 0.9 * s, fill: "#FFFFFFCC" });
+      // antennae
+      shapes.push({
+        kind: "path",
+        d: "M " + P(24, -4)[0] + " " + P(24, -4)[1] + " Q " + P(30, -11)[0] + " " + P(30, -11)[1] + " " + P(35, -9)[0] + " " + P(35, -9)[1],
+        stroke: "#2A1706",
+        strokeWidth: 1.4 * s,
+        cap: "round",
+      });
+      shapes.push({
+        kind: "path",
+        d: "M " + P(22, -5)[0] + " " + P(22, -5)[1] + " Q " + P(26, -13)[0] + " " + P(26, -13)[1] + " " + P(31, -13)[0] + " " + P(31, -13)[1],
+        stroke: "#2A1706",
+        strokeWidth: 1.4 * s,
+        cap: "round",
+      });
+  }
+
+  function pushBeeWings(o) {
+    const { shapes, P, EP, sec, seed } = o;
+      // wings (translucent, fluttering size)
+      const flap = 1 + 0.14 * Math.abs(Math.sin(sec * 22 + seed * 3.1));
+      const wingGrad = {
+        kind: "linear",
+        from: P(4, -10),
+        to: P(2, -26),
+        stops: stopsOf([[0, "#FFFFFFD9"], [0.55, "#E5E7EB73"], [1, "#9CA3AF1A"]]),
+      };
+      shapes.push({ kind: "polygon", points: EP({ lx: 3, ly: -12, rx: 14 * flap, ry: 5.6, rot: -0.5 }), gradient: wingGrad, stroke: "#FFFFFFA6", strokeWidth: 0.8 });
+      shapes.push({ kind: "polygon", points: EP({ lx: 1, ly: -11, rx: 12 * flap, ry: 4.8, rot: 0.42 }), gradient: wingGrad, stroke: "#FFFFFFA6", strokeWidth: 0.8 });
+      shapes.push({ kind: "line", from: P(4, -12), to: P(10, -19), color: "#FFFFFF59", width: 0.6 });
+      shapes.push({ kind: "line", from: P(3, -12), to: P(-2, -18), color: "#FFFFFF59", width: 0.6 });
+  }
+
+  function pushBee(o) {
+    const { shapes, bx, by, angle, sec, seed, scale, bright, isQueen } = o;
     const s = scale || 1;
     const ca = Math.cos(angle);
     const sa = Math.sin(angle);
     const P = (lx, ly) => [Number((bx + (lx * ca - ly * sa) * s).toFixed(1)), Number((by + (lx * sa + ly * ca) * s).toFixed(1))];
-    const EP = (lx, ly, rx, ry, rot) => ellipsePtsTf(P, lx, ly, rx, ry, rot || 0);
-
-    // shadow
-    shapes.push({ kind: "polygon", points: EP(-2, 14, 22, 6, 0), fill: "#00000055" });
-
-    const abRx = isQueen ? 20 : 15;
-    const abRy = isQueen ? 10 : 7.6;
-    shapes.push({
-      kind: "polygon",
-      points: EP(-10, 0.5, abRx, abRy, 0),
-      gradient: {
-        kind: "radial",
-        center: P(-12, -2.5),
-        radius: abRx * 1.4 * s,
-        stops: stopsOf(bright || isQueen
-          ? [[0, "#FFF3C4"], [0.35, "#FBBF24"], [0.78, "#D97706"], [1, "#6B2408"]]
-          : [[0, "#FDE68A"], [0.45, "#F59E0B"], [1, "#7C2D12"]]),
-      },
-      stroke: "#2A150599",
-      strokeWidth: 1,
-    });
-    const stripeCount = isQueen ? 5 : 4;
-    for (let k = 0; k < stripeCount; k++) {
-      const sx = -2 - k * (isQueen ? 4.6 : 4.4);
-      const t = (sx + 10) / abRx;
-      if (Math.abs(t) >= 0.97) continue;
-      const hh = abRy * Math.sqrt(1 - t * t) * 0.86;
-      shapes.push({ kind: "line", from: P(sx, -hh), to: P(sx - 1.2, hh), color: "#2A1505", width: Number((2.4 * s).toFixed(1)), cap: "round" });
-    }
-    shapes.push({ kind: "polygon", points: EP(-12, -3, abRx * 0.52, abRy * 0.3, -0.2), fill: "#FFFFFF2E" });
-
-    // thorax
-    shapes.push({
-      kind: "polygon",
-      points: EP(8, 0, isQueen ? 10.5 : 8.5, isQueen ? 9.4 : 7.5, 0),
-      gradient: { kind: "radial", center: P(6, -2), radius: 13 * s, stops: stopsOf([[0, "#FCD34D"], [0.5, "#B45309"], [1, "#451A03"]]) },
-    });
-    // legs
-    const legs = [
-      [P(11, 5), P(14, 13), P(18, 14)],
-      [P(7, 6), P(6, 14), P(9, 16)],
-      [P(3, 6), P(-1, 13), P(2, 16)],
-    ];
-    legs.forEach((pts) => {
-      shapes.push({ kind: "polyline", points: pts, color: "#3B2410E6", width: Number((1.5 * s).toFixed(1)), cap: "round", closed: false });
-    });
-    // head
-    const headR = (isQueen ? 8.6 : 6.4) * s;
-    shapes.push({
-      kind: "circle",
-      center: P(20, -0.5),
-      radius: headR,
-      gradient: { kind: "radial", center: P(18.5, -2.5), radius: 9.4 * s, stops: stopsOf([[0, "#A16207"], [0.55, "#3F2610"], [1, "#120A04"]]) },
-    });
-    shapes.push({ kind: "polygon", points: EP(22, -2, isQueen ? 3.4 : 2.6, isQueen ? 4.2 : 3.3, 0), fill: "#140A03" });
-    shapes.push({ kind: "circle", center: P(21.2, -3), radius: 0.9 * s, fill: "#FFFFFFCC" });
-    // antennae
-    shapes.push({
-      kind: "path",
-      d: "M " + P(24, -4)[0] + " " + P(24, -4)[1] + " Q " + P(30, -11)[0] + " " + P(30, -11)[1] + " " + P(35, -9)[0] + " " + P(35, -9)[1],
-      stroke: "#2A1706",
-      strokeWidth: 1.4 * s,
-      cap: "round",
-    });
-    shapes.push({
-      kind: "path",
-      d: "M " + P(22, -5)[0] + " " + P(22, -5)[1] + " Q " + P(26, -13)[0] + " " + P(26, -13)[1] + " " + P(31, -13)[0] + " " + P(31, -13)[1],
-      stroke: "#2A1706",
-      strokeWidth: 1.4 * s,
-      cap: "round",
-    });
-
-    // wings (translucent, fluttering size)
-    const flap = 1 + 0.14 * Math.abs(Math.sin(sec * 22 + seed * 3.1));
-    const wingGrad = {
-      kind: "linear",
-      from: P(4, -10),
-      to: P(2, -26),
-      stops: stopsOf([[0, "#FFFFFFD9"], [0.55, "#E5E7EB73"], [1, "#9CA3AF1A"]]),
-    };
-    shapes.push({ kind: "polygon", points: EP(3, -12, 14 * flap, 5.6, -0.5), gradient: wingGrad, stroke: "#FFFFFFA6", strokeWidth: 0.8 });
-    shapes.push({ kind: "polygon", points: EP(1, -11, 12 * flap, 4.8, 0.42), gradient: wingGrad, stroke: "#FFFFFFA6", strokeWidth: 0.8 });
-    shapes.push({ kind: "line", from: P(4, -12), to: P(10, -19), color: "#FFFFFF59", width: 0.6 });
-    shapes.push({ kind: "line", from: P(3, -12), to: P(-2, -18), color: "#FFFFFF59", width: 0.6 });
+    const EP = (eo) => ellipsePtsTf({ P, ...eo, rot: eo.rot || 0 });
+    const bee = { shapes, P, EP, scale: s, bright, isQueen, sec, seed };
+    pushBeeBody(bee);
+    pushBeeHead(bee);
+    pushBeeWings(bee);
   }
 
-  /** Warm beeswax backdrop shared by idle and active hives. */
   function pushHiveBackdrop(shapes, sec, animate) {
     const cx = HIVE_W / 2;
     const cy = HIVE_H / 2;
@@ -350,7 +383,7 @@ function createHive(S) {
   function pushAmbientBees(shapes, sec, animate, count) {
     AMBIENT_BEES.slice(0, count).forEach((cfg, idx) => {
       const p = ambientBeePos(cfg, sec);
-      pushBee(shapes, p.x, p.y, Math.atan2(p.dy, p.dx), sec, idx + 5, cfg.scale, false, false);
+      pushBee({ shapes, bx: p.x, by: p.y, angle: Math.atan2(p.dy, p.dx), sec, seed: idx + 5, scale: cfg.scale, bright: false, isQueen: false });
     });
   }
 
@@ -410,9 +443,9 @@ function createHive(S) {
 
     ring2Slots.forEach((s, k) => {
       const st = k % 5 === 0 ? "capped" : k % 5 === 1 ? "dimhoney" : "empty";
-      pushCell(shapes, s.x, s.y, HX_R, st);
+      pushCell({ shapes, cx: s.x, cy: s.y, r: HX_R, state: st });
     });
-    ring1Slots.forEach((s) => pushCell(shapes, s.x, s.y, HX_R, "empty"));
+    ring1Slots.forEach((s) => pushCell({ shapes, cx: s.x, cy: s.y, r: HX_R, state: "empty" }));
 
     const qc = tf(cx, cy);
     shapes.push({
@@ -421,7 +454,7 @@ function createHive(S) {
       radius: 92,
       gradient: { kind: "radial", center: qc, radius: 92, stops: stopsOf([[0, "#F59E0B38"], [1, "#F59E0B00"]]) },
     });
-    pushCell(shapes, cx, cy, HX_QUEEN_R, "queen");
+    pushCell({ shapes, cx: cx, cy: cy, r: HX_QUEEN_R, state: "queen" });
 
     const breathe = animate ? 0.5 + 0.5 * Math.sin(sec * 1.4) : 0.5;
     shapes.push({
@@ -434,156 +467,151 @@ function createHive(S) {
     // queen bee hovering over her cell
     const bx = qc[0] + (animate ? Math.sin(sec * 0.8) * 5 : 0);
     const by = qc[1] - 6 + (animate ? Math.sin(sec * 1.6) * 4 : 0);
-    pushBee(shapes, bx, by, animate ? Math.cos(sec * 0.8) * 0.4 : 0.2, sec, 1, 1.12, true, true);
+    pushBee({ shapes, bx, by, angle: animate ? Math.cos(sec * 0.8) * 0.4 : 0.2, sec, seed: 1, scale: 1.12, bright: true, isQueen: true });
 
     return shapes;
   }
 
-  function buildHiveShapes(snap, now, phase, animate, reduced) {
+    function emptyCellState(ctx, k, isOuter) {
+    if (ctx.doneBudget > 0) {
+      ctx.doneBudget -= 1;
+      return "pollinated";
+    }
+    if (!isOuter) return "empty";
+    return k % 5 === 0 ? "capped" : k % 5 === 1 ? "dimhoney" : "empty";
+  }
+
+  function pushRingCells(ctx, slots, nodes, isOuter) {
+    slots.forEach((s, k) => {
+      const node = nodes[k];
+      const st = node ? node.cellState : emptyCellState(ctx, k, isOuter);
+      pushCell({ shapes: ctx.shapes, cx: s.x, cy: s.y, r: HX_R, state: st });
+    });
+  }
+
+  function buildHiveCells(ctx) {
+    pushRingCells(ctx, ctx.L.ring2Slots, ctx.L.ring2, true);
+    pushRingCells(ctx, ctx.L.ring1Slots, ctx.L.ring1, false);
+      // queen cell
+      const qc = tf(HIVE_W / 2, HIVE_H / 2);
+      ctx.shapes.push({
+        kind: "circle",
+        center: ctx.qc,
+        radius: 96,
+        gradient: { kind: "radial", center: ctx.qc, radius: 96, stops: stopsOf([[0, "#F59E0B38"], [1, "#F59E0B00"]]) },
+      });
+      pushCell({ shapes: ctx.shapes, cx: HIVE_W / 2, cy: HIVE_H / 2, r: HX_QUEEN_R, state: "queen" });
+
+      // breathing rings on active cells
+      if (ctx.animate && !ctx.reduced) {
+        const breathe = (ctx.now % 1600) / 1600;
+        ctx.pos.forEach((node) => {
+          if (node.cellState !== "active") return;
+          const c = tf(node.x, node.y);
+          ctx.shapes.push({
+            kind: "circle",
+            center: c,
+            radius: node.r + 7 + breathe * 5,
+            stroke: "#E3B564" + alphaHex(0.14 + (1 - breathe) * 0.16),
+            strokeWidth: 1.1,
+          });
+        });
+      }
+  }
+
+  function buildHiveEdges(ctx) {
+      // mention edges
+      ctx.graph.forEach((e, i) => {
+        const a = ctx.pos.get(String((e && e.from) || "").toLowerCase());
+        const b = ctx.pos.get(String((e && e.to) || "").toLowerCase());
+        if (!a || !b || a === b) return;
+        const A = tf(a.x, a.y);
+        const B = tf(b.x, b.y);
+        const mx = (A[0] + B[0]) / 2;
+        const my = (A[1] + B[1]) / 2;
+        const dx = B[0] - A[0];
+        const dy = B[1] - A[1];
+        const len = Math.hypot(dx, dy) || 1;
+        const bow = a.name === "coordinator" || b.name === "coordinator" || a.cellState === "queen" || b.cellState === "queen" ? 14 : 26;
+        const qc2 = [Number((mx - (dy / len) * bow).toFixed(1)), Number((my + (dx / len) * bow).toFixed(1))];
+        const bright = ctx.pulseActive && (a.name === S.pulse.author || b.name === S.pulse.author);
+        const count = Number(e.count) || 0;
+        ctx.shapes.push({
+          kind: "path",
+          d: "M " + A[0] + " " + A[1] + " Q " + qc2[0] + " " + qc2[1] + " " + B[0] + " " + B[1],
+          stroke: bright ? C.edgeBright : C.edge,
+          strokeWidth: Number(Math.min(3, 1.4 + count * 0.4).toFixed(2)),
+          dash: [4, 6],
+          dashOffset: ctx.animate ? -(ctx.phase + (i % 5) * 2.1) : 0,
+          cap: "round",
+        });
+      });
+  }
+
+  function buildHivePulse(ctx) {
+      // S.pulse halo + tracer bee
+      if (ctx.pulseActive && S.pulse) {
+        const authorNode = ctx.pos.get(S.pulse.author);
+        if (authorNode) {
+          const ac = tf(authorNode.x, authorNode.y);
+          ctx.shapes.push({ kind: "circle", center: ac, radius: authorNode.r + 9, stroke: C.honeyBright, strokeWidth: 1.5 });
+        }
+        if (ctx.animate) {
+          const a = ctx.pos.get(S.pulse.author);
+          const b = S.pulse.target ? ctx.pos.get(S.pulse.target) : null;
+          if (a && b && a !== b) {
+            const A = tf(a.x, a.y);
+            const B = tf(b.x, b.y);
+            const mx = (A[0] + B[0]) / 2;
+            const my = (A[1] + B[1]) / 2;
+            const dx = B[0] - A[0];
+            const dy = B[1] - A[1];
+            const len = Math.hypot(dx, dy) || 1;
+            const bow = 22;
+            const qc2 = [mx - (dy / len) * bow, my + (dx / len) * bow];
+            const t = ((ctx.now - S.pulse.start) % BEE_RUN_MS) / BEE_RUN_MS;
+            const p1 = quadPoint(A, qc2, B, t);
+            const p2 = quadPoint(A, qc2, B, Math.min(1, t + 0.04));
+            pushBee({ shapes: ctx.shapes, bx: p1.x, by: p1.y, angle: Math.atan2(p2.y - p1.y, p2.x - p1.x), sec: ctx.sec, seed: 9, scale: 0.86, bright: true, isQueen: false });
+          }
+        }
+      }
+  }
+
+  function buildHiveBees(ctx) {
+      // queen bee hovering at the centre
+      const bx = ctx.qc[0] + (ctx.animate ? Math.sin(ctx.sec * 0.8) * 5 : 0);
+      const by = ctx.qc[1] - 8 + (ctx.animate ? Math.sin(ctx.sec * 1.6) * 4 : 0);
+      pushBee({ shapes: ctx.shapes, bx, by, angle: ctx.animate ? Math.cos(ctx.sec * 0.8) * 0.4 : 0.2, sec: ctx.sec, seed: 1, scale: 1.12, bright: true, isQueen: true });
+
+      // resting/working bees on active cells
+      ctx.pos.forEach((node) => {
+        if (node.cellState !== "active") return;
+        const c = tf(node.x, node.y);
+        const wob = ctx.animate ? Math.sin(ctx.sec * 1.8 + node.x * 0.07) * 3 : 0;
+        pushBee({ shapes: ctx.shapes, bx: c[0] + wob, by: c[1] - node.r * 0.35, angle: -0.35 + wob * 0.04, sec: ctx.sec, seed: 3, scale: 0.78, bright: false, isQueen: false });
+      });
+
+      return ctx.shapes;
+  }
+
+  function buildHiveShapes(o) {
+    const { snap, now, phase, animate, reduced } = o;
     const members = Array.isArray(snap.members) ? snap.members : [];
     const graph = Array.isArray(snap.graph) ? snap.graph : [];
     const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
     const sec = animate ? now / 1000 : 0;
     const shapes = [];
-
     const L = layoutHive(members);
     const pos = L.pos;
-
     pushHiveBackdrop(shapes, sec, animate);
     pushAmbientBees(shapes, sec, animate, 2);
-
     const doneTasks = tasks.filter((t) => String((t && t.status) || "").toLowerCase() === "done").length;
-    let doneBudget = doneTasks;
-
-    // outer comb ring
-    L.ring2Slots.forEach((s, k) => {
-      const node = L.ring2[k];
-      if (node) {
-        pushCell(shapes, s.x, s.y, HX_R, node.cellState);
-        return;
-      }
-      let st;
-      if (doneBudget > 0) {
-        st = "pollinated";
-        doneBudget -= 1;
-      } else {
-        st = k % 5 === 0 ? "capped" : k % 5 === 1 ? "dimhoney" : "empty";
-      }
-      pushCell(shapes, s.x, s.y, HX_R, st);
-    });
-
-    // inner ring
-    L.ring1Slots.forEach((s, k) => {
-      const node = L.ring1[k];
-      if (node) {
-        pushCell(shapes, s.x, s.y, HX_R, node.cellState);
-        return;
-      }
-      let st;
-      if (doneBudget > 0) {
-        st = "pollinated";
-        doneBudget -= 1;
-      } else {
-        st = "empty";
-      }
-      pushCell(shapes, s.x, s.y, HX_R, st);
-    });
-
-    // queen cell
-    const qc = tf(HIVE_W / 2, HIVE_H / 2);
-    shapes.push({
-      kind: "circle",
-      center: qc,
-      radius: 96,
-      gradient: { kind: "radial", center: qc, radius: 96, stops: stopsOf([[0, "#F59E0B38"], [1, "#F59E0B00"]]) },
-    });
-    pushCell(shapes, HIVE_W / 2, HIVE_H / 2, HX_QUEEN_R, "queen");
-
-    // breathing rings on active cells
-    if (animate && !reduced) {
-      const breathe = (now % 1600) / 1600;
-      pos.forEach((node) => {
-        if (node.cellState !== "active") return;
-        const c = tf(node.x, node.y);
-        shapes.push({
-          kind: "circle",
-          center: c,
-          radius: node.r + 7 + breathe * 5,
-          stroke: "#E3B564" + alphaHex(0.14 + (1 - breathe) * 0.16),
-          strokeWidth: 1.1,
-        });
-      });
-    }
-
-    // mention edges
-    const pulseActive = !!(pulse && now < pulse.until);
-    graph.forEach((e, i) => {
-      const a = pos.get(String((e && e.from) || "").toLowerCase());
-      const b = pos.get(String((e && e.to) || "").toLowerCase());
-      if (!a || !b || a === b) return;
-      const A = tf(a.x, a.y);
-      const B = tf(b.x, b.y);
-      const mx = (A[0] + B[0]) / 2;
-      const my = (A[1] + B[1]) / 2;
-      const dx = B[0] - A[0];
-      const dy = B[1] - A[1];
-      const len = Math.hypot(dx, dy) || 1;
-      const bow = a.name === "coordinator" || b.name === "coordinator" || a.cellState === "queen" || b.cellState === "queen" ? 14 : 26;
-      const qc2 = [Number((mx - (dy / len) * bow).toFixed(1)), Number((my + (dx / len) * bow).toFixed(1))];
-      const bright = pulseActive && (a.name === pulse.author || b.name === pulse.author);
-      const count = Number(e.count) || 0;
-      shapes.push({
-        kind: "path",
-        d: "M " + A[0] + " " + A[1] + " Q " + qc2[0] + " " + qc2[1] + " " + B[0] + " " + B[1],
-        stroke: bright ? C.edgeBright : C.edge,
-        strokeWidth: Number(Math.min(3, 1.4 + count * 0.4).toFixed(2)),
-        dash: [4, 6],
-        dashOffset: animate ? -(phase + (i % 5) * 2.1) : 0,
-        cap: "round",
-      });
-    });
-
-    // pulse halo + tracer bee
-    if (pulseActive && pulse) {
-      const authorNode = pos.get(pulse.author);
-      if (authorNode) {
-        const ac = tf(authorNode.x, authorNode.y);
-        shapes.push({ kind: "circle", center: ac, radius: authorNode.r + 9, stroke: C.honeyBright, strokeWidth: 1.5 });
-      }
-      if (animate) {
-        const a = pos.get(pulse.author);
-        const b = pulse.target ? pos.get(pulse.target) : null;
-        if (a && b && a !== b) {
-          const A = tf(a.x, a.y);
-          const B = tf(b.x, b.y);
-          const mx = (A[0] + B[0]) / 2;
-          const my = (A[1] + B[1]) / 2;
-          const dx = B[0] - A[0];
-          const dy = B[1] - A[1];
-          const len = Math.hypot(dx, dy) || 1;
-          const bow = 22;
-          const qc2 = [mx - (dy / len) * bow, my + (dx / len) * bow];
-          const t = ((now - pulse.start) % BEE_RUN_MS) / BEE_RUN_MS;
-          const p1 = quadPoint(A, qc2, B, t);
-          const p2 = quadPoint(A, qc2, B, Math.min(1, t + 0.04));
-          pushBee(shapes, p1.x, p1.y, Math.atan2(p2.y - p1.y, p2.x - p1.x), sec, 9, 0.86, true, false);
-        }
-      }
-    }
-
-    // queen bee hovering at the centre
-    const bx = qc[0] + (animate ? Math.sin(sec * 0.8) * 5 : 0);
-    const by = qc[1] - 8 + (animate ? Math.sin(sec * 1.6) * 4 : 0);
-    pushBee(shapes, bx, by, animate ? Math.cos(sec * 0.8) * 0.4 : 0.2, sec, 1, 1.12, true, true);
-
-    // resting/working bees on active cells
-    pos.forEach((node) => {
-      if (node.cellState !== "active") return;
-      const c = tf(node.x, node.y);
-      const wob = animate ? Math.sin(sec * 1.8 + node.x * 0.07) * 3 : 0;
-      pushBee(shapes, c[0] + wob, c[1] - node.r * 0.35, -0.35 + wob * 0.04, sec, 3, 0.78, false, false);
-    });
-
+    const ctx = { shapes, members, graph, tasks, sec, animate, reduced, now, phase, L, pos, doneBudget: doneTasks, qc: null, pulseActive: !!(S.pulse && now < S.pulse.until) };
+    buildHiveCells(ctx);
+    buildHiveEdges(ctx);
+    buildHivePulse(ctx);
+    buildHiveBees(ctx);
     return shapes;
   }
 
@@ -648,7 +676,7 @@ function createHive(S) {
     if (typeof ui.canvas !== "function") return null;
     const animate = !S.reducedMotion;
     const phase = animate ? ((now / 1000) * 16) % 10.5 : 0;
-    const shapes = buildHiveShapes(snap, now, phase, animate, S.reducedMotion);
+    const shapes = buildHiveShapes({ snap, now, phase, animate, reduced: S.reducedMotion });
     return ui.col({ key: "sb-hive", gap: 6 }, [
       eyebrow("sb-hive-eyebrow", "Hive · " + members.length),
       ui.box({ key: "sb-hive-frame", w: "full", pad: 0, radius: 10, fill: C.hiveCanvasBg, border: C.cardLine, clip: 10 }, [
@@ -692,53 +720,123 @@ function createHive(S) {
     ]);
   }
 
+  function buildBoardHeader(title, boardStatus) {
+    return [
+    ui.col({ key: "sb-head", gap: 2 }, [
+      eyebrow("sb-kicker", "Mote"),
+      ui.row({ key: "sb-head-row", gap: 8, align: "center" }, [
+        ui.text(title, { key: "sb-title", size: 15, weight: 650, color: "text-strong", grow: 1, wrap: true }),
+        ui.text(boardStatus.toUpperCase(), {
+          key: "sb-status",
+          size: 10,
+          weight: 650,
+          color: toneFor(boardStatus),
+        }),
+      ]),
+    ]),
+    ui.box({ key: "sb-head-rule", w: "full", h: 1, fill: C.line }),
+    ];
+  }
+
+  function buildLoadingRow() {
+    return ;
+  }
+
+  function buildBoardStats(members, posts, tasks, claims, doneTasks) {
+    return ;
+  }
+
+  function buildBoardObjective(board) {
+    if (!board || !board.objective) return null;
+    return ;
+  }
+
+  function buildBoardMembers(snap) {
+    const members = Array.isArray(snap.members) ? snap.members : [];
+    const posts = Array.isArray(snap.posts) ? snap.posts : [];
+    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    const claims = Array.isArray(snap.claims) ? snap.claims : [];
+    const doneTasks = tasks.filter((t) => t.status === "done").length;
+    if (!(members.length > 0)) return null;
+    return ;
+  }
+
+  function buildBoardTasks(snap) {
+    const members = Array.isArray(snap.members) ? snap.members : [];
+    const posts = Array.isArray(snap.posts) ? snap.posts : [];
+    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    const claims = Array.isArray(snap.claims) ? snap.claims : [];
+    const doneTasks = tasks.filter((t) => t.status === "done").length;
+    if (!(tasks.length > 0)) return null;
+    return ;
+  }
+
+  function buildBoardClaims(snap) {
+    const members = Array.isArray(snap.members) ? snap.members : [];
+    const posts = Array.isArray(snap.posts) ? snap.posts : [];
+    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    const claims = Array.isArray(snap.claims) ? snap.claims : [];
+    const doneTasks = tasks.filter((t) => t.status === "done").length;
+    if (!(claims.length > 0)) return null;
+    return ;
+  }
+
+  function buildBoardPosts(snap) {
+    const members = Array.isArray(snap.members) ? snap.members : [];
+    const posts = Array.isArray(snap.posts) ? snap.posts : [];
+    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    const claims = Array.isArray(snap.claims) ? snap.claims : [];
+    const doneTasks = tasks.filter((t) => t.status === "done").length;
+    if (!(posts.length > 0)) return null;
+    return ;
+  }
+
+  function buildBoardActions() {
+    const actions = [
+    ui.button({
+      key: "sb-refresh",
+      text: "Refresh",
+      size: "small",
+      variant: "ghost",
+      onPress: () => {
+        S.poll();
+      },
+    }),
+    ];
+    return [
+      ui.box({ key: "sb-actions-rule", w: "full", h: 1, fill: C.line, mt: 4 }),
+      ui.row({ key: "sb-actions", gap: 6, align: "center" }, actions),
+    ];
+  }
+
+  function buildIdleBoard() {
+    const nodes = [];
+    const idleHive = renderIdleHive(Date.now());
+    if (idleHive) nodes.push(idleHive);
+    nodes.push(
+      ui.col({ key: "sb-empty", gap: 4, mt: 4 }, [
+        ui.text("No active board", { key: "sb-empty-title", size: 13, weight: 650, color: "text-strong" }),
+        ui.text("Run /swarm-board in chat to wake the hive. Ambient bees keep patrolling while idle.", {
+          key: "sb-empty-text",
+          size: 12,
+          color: "text-weak",
+          wrap: true,
+        }),
+      ]),
+    );
+    return nodes;
+  }
+
   function renderBoard() {
     const snap = S.info && S.info.snapshot;
     const board = (snap && snap.board) || (S.info && S.info.board);
     const title = (board && board.title) || "Mote";
     const boardStatus = board && board.status ? String(board.status) : "";
-    const children = [
-      ui.col({ key: "sb-head", gap: 2 }, [
-        eyebrow("sb-kicker", "Mote"),
-        ui.row({ key: "sb-head-row", gap: 8, align: "center" }, [
-          ui.text(title, { key: "sb-title", size: 15, weight: 650, color: "text-strong", grow: 1, wrap: true }),
-          ui.text(boardStatus.toUpperCase(), {
-            key: "sb-status",
-            size: 10,
-            weight: 650,
-            color: toneFor(boardStatus),
-          }),
-        ]),
-      ]),
-      ui.box({ key: "sb-head-rule", w: "full", h: 1, fill: C.line }),
-    ];
-
+    const children = [...buildBoardHeader(title, boardStatus)];
     if (!S.info) {
-      children.push(
-        ui.row({ key: "sb-loading", gap: 8, align: "center", mt: 8 }, [
-          ui.loader({ key: "sb-loader", size: 16 }),
-          ui.text(infoError ? "Board server unreachable: " + infoError : "Connecting to swarm board…", {
-            key: "sb-loading-text",
-            size: 12,
-            color: "text-weak",
-            wrap: true,
-          }),
-        ]),
-      );
+      children.push(buildLoadingRow());
     } else if (!snap || snap.empty || (!snap.board && !(Array.isArray(snap.members) && snap.members.length))) {
-      const idleHive = renderIdleHive(Date.now());
-      if (idleHive) children.push(idleHive);
-      children.push(
-        ui.col({ key: "sb-empty", gap: 4, mt: 4 }, [
-          ui.text("No active board", { key: "sb-empty-title", size: 13, weight: 650, color: "text-strong" }),
-          ui.text("Run /swarm-board in chat to wake the hive. Ambient bees keep patrolling while idle.", {
-            key: "sb-empty-text",
-            size: 12,
-            color: "text-weak",
-            wrap: true,
-          }),
-        ]),
-      );
+      children.push(...buildIdleBoard());
     } else {
       const members = Array.isArray(snap.members) ? snap.members : [];
       const posts = Array.isArray(snap.posts) ? snap.posts : [];
@@ -746,175 +844,27 @@ function createHive(S) {
       const claims = Array.isArray(snap.claims) ? snap.claims : [];
       const doneTasks = tasks.filter((t) => t.status === "done").length;
       const now = Date.now();
-      children.push(
-        ui.row({ key: "sb-stats", gap: 6 }, [
-          statTile("sb-stat-members", "Members", members.filter((m) => m.state !== "killed").length),
-          statTile("sb-stat-posts", "Posts", posts.length),
-          statTile("sb-stat-tasks", "Tasks", doneTasks + "/" + tasks.length),
-          statTile("sb-stat-claims", "Claims", claims.length),
-        ]),
-      );
+      children.push(buildBoardStats(members, posts, tasks, claims, doneTasks));
       const hive = renderHive(snap, now);
       if (hive) children.push(hive);
-      if (board && board.objective) {
-        children.push(
-          ui.col({ key: "sb-objective-block", gap: 4, pad: 10, fill: C.card, border: C.cardLine, radius: 6 }, [
-            eyebrow("sb-objective-eyebrow", "Objective"),
-            ui.text(String(board.objective), { key: "sb-objective", size: 13, color: "text-strong", wrap: true }),
-          ]),
-        );
-      }
-      if (members.length > 0) {
-        children.push(
-          section(
-            "sb-members",
-            "Members · " + members.length,
-            members.map((m) =>
-              card("sb-member-" + m.name, [
-                ui.row({ key: "sb-member-row-" + m.name, gap: 8, align: "center" }, [
-                  ui.box(
-                    { key: "sb-member-avatar-" + m.name, w: 30, h: 30, radius: 8, fill: C.card, border: C.cardLine, align: "center", justify: "center" },
-                    [
-                      ui.text(roleInitials(m.role), {
-                        key: "sb-member-initials-" + m.name,
-                        size: 11,
-                        weight: 700,
-                        color: toneFor(m.state),
-                      }),
-                    ],
-                  ),
-                  ui.col({ key: "sb-member-main-" + m.name, gap: 1, grow: 1 }, [
-                    ui.row({ key: "sb-member-top-" + m.name, gap: 6, align: "center" }, [
-                      ui.text(roleTitle(m.role), { key: "sb-member-role-" + m.name, size: 12, weight: 650, color: "text-strong", grow: 1 }),
-                      ui.text(String(m.state || "").toUpperCase(), {
-                        key: "sb-member-state-" + m.name,
-                        size: 9,
-                        weight: 650,
-                        color: toneFor(m.state),
-                      }),
-                    ]),
-                    ui.text(
-                      "@" + m.name + (m.modelId ? "  ·  " + m.modelId : "") + (m.activity ? "  ·  " + m.activity : ""),
-                      { key: "sb-member-meta-" + m.name, size: 10, color: "text-weak", wrap: true },
-                    ),
-                  ]),
-                ]),
-              ]),
-            ),
-          ),
-        );
-      }
-      if (tasks.length > 0) {
-        children.push(
-          section(
-            "sb-tasks",
-            "Tasks · " + doneTasks + " of " + tasks.length + " done",
-            [
-              ui.box({ key: "sb-task-track", w: "full", h: 5, radius: 3, fill: C.cardLine }, [
-                ui.box({
-                  key: "sb-task-fill",
-                  w: tasks.length ? Math.round((doneTasks / tasks.length) * 100) + "%" : "0%",
-                  h: 5,
-                  radius: 3,
-                  fill: C.honeyBright,
-                }),
-              ]),
-              ...tasks.map((t) =>
-              card("sb-task-" + t.seq, [
-                ui.row({ key: "sb-task-row-" + t.seq, gap: 8, align: "center", justify: "between" }, [
-                  ui.row({ key: "sb-task-main-" + t.seq, gap: 6, align: "center", grow: 1 }, [
-                    ui.text("#" + t.seq, { key: "sb-task-seq-" + t.seq, size: 11, weight: 650, color: C.honey, tabular: true }),
-                    ui.text(t.label || "", { key: "sb-task-label-" + t.seq, size: 12, color: "text-strong", wrap: true, grow: 1 }),
-                  ]),
-                  ui.text(String(t.status || "").toUpperCase(), {
-                    key: "sb-task-status-" + t.seq,
-                    size: 9,
-                    weight: 650,
-                    color: toneFor(t.status),
-                  }),
-                ]),
-                ui.text(t.assigneeName ? "Assigned to " + t.assigneeName : "Unassigned", {
-                  key: "sb-task-meta-" + t.seq,
-                  size: 11,
-                  color: "text-weak",
-                  wrap: true,
-                }),
-              ]),
-            )],
-          ),
-        );
-      }
-      if (claims.length > 0) {
-        children.push(
-          section(
-            "sb-claims",
-            "Claims · " + claims.length,
-            claims.map((c) =>
-              card("sb-claim-" + c.id, [
-                ui.text(c.globPattern, { key: "sb-claim-glob-" + c.id, size: 11, color: "text-strong", wrap: true }),
-                ui.text("@" + c.ownerName + (c.claimedAt ? "  ·  " + fmtTime(c.claimedAt) : ""), {
-                  key: "sb-claim-meta-" + c.id,
-                  size: 10,
-                  color: "text-weak",
-                }),
-              ]),
-            ),
-          ),
-        );
-      }
-      if (posts.length > 0) {
-        children.push(
-          section(
-            "sb-posts",
-            "Recent posts",
-            posts
-              .slice(-8)
-              .reverse()
-              .map((p) =>
-                card("sb-post-" + p.boardSeq, [
-                  ui.row({ key: "sb-post-row-" + p.boardSeq, gap: 6, align: "center" }, [
-                    ui.text("#" + p.boardSeq, { key: "sb-post-seq-" + p.boardSeq, size: 11, weight: 650, color: C.honey, tabular: true }),
-                    ui.text("@" + p.authorName, { key: "sb-post-author-" + p.boardSeq, size: 12, weight: 650, color: "text-strong", grow: 1 }),
-                    ui.text(String(p.kind || "").toUpperCase(), {
-                      key: "sb-post-kind-" + p.boardSeq,
-                      size: 9,
-                      weight: 650,
-                      color: toneFor(p.kind),
-                    }),
-                    ui.text(fmtTime(p.createdAt), { key: "sb-post-time-" + p.boardSeq, size: 10, color: "text-weak", tabular: true }),
-                  ]),
-                  ui.text(String(p.body || "").slice(0, 160), {
-                    key: "sb-post-body-" + p.boardSeq,
-                    size: 12,
-                    color: "text-weak",
-                    wrap: true,
-                  }),
-                ]),
-              ),
-          ),
-        );
-      }
+      const objective = buildBoardObjective(board);
+      if (objective) children.push(objective);
+      const membersNode = buildBoardMembers(snap);
+      if (membersNode) children.push(membersNode);
+      const tasksNode = buildBoardTasks(snap);
+      if (tasksNode) children.push(tasksNode);
+      const claimsNode = buildBoardClaims(snap);
+      if (claimsNode) children.push(claimsNode);
+      const postsNode = buildBoardPosts(snap);
+      if (postsNode) children.push(postsNode);
     }
-
-    const actions = [
-      ui.button({
-        key: "sb-refresh",
-        text: "Refresh",
-        size: "small",
-        variant: "ghost",
-        onPress: () => {
-          S.poll();
-        },
-      }),
-    ];
-    children.push(ui.box({ key: "sb-actions-rule", w: "full", h: 1, fill: C.line, mt: 4 }));
-    children.push(ui.row({ key: "sb-actions", gap: 6, align: "center" }, actions));
-
+    children.push(...buildBoardActions());
     return ui.col(
       { key: "swarm-board-native", w: "full", grow: 1, minH: 0, scrollY: true, pad: 14, gap: 12 },
       children,
     );
   }
+
 
   return { renderBoard };
 }
