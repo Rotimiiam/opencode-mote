@@ -4,9 +4,14 @@ import * as fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { BoardStore } from "./store.js";
+import { detectSpannerCG, spannerCGBriefHint } from "./spannercg.js";
 import { Board, BoardPost, BoardTask, Member, ModelRef, PostKind, SwarmBoardConfig, WorkspaceMode } from "./types.js";
 
 const execFileAsync = promisify(execFile);
+
+const COORDINATOR_WAKE_KINDS = new Set<PostKind>(["handoff", "question", "verdict", "done", "alert", "brief"]);
+const WAKE_COOLDOWN_MS = 15_000;
+const FRESH_WORKING_MS = 5 * 60 * 1000;
 
 /** Minimal subset of OpenCode's session client used by SwarmManager. */
 export interface SessionClient {
@@ -55,6 +60,7 @@ export class SwarmManager {
   private worktree: string;
   private config: SwarmBoardConfig;
   private activeBoardId: string | null = null;
+  private lastWakeAt = new Map<string, number>();
 
   constructor(store: BoardStore, client: SessionClient, worktree: string, config: SwarmBoardConfig = {}) {
     this.store = store;
@@ -67,34 +73,63 @@ export class SwarmManager {
     return this.activeBoardId;
   }
 
-  ensureBoard(sessionId: string, title?: string, objective?: string): { board: Board; member: Member } {
+  ensureBoard(
+    sessionId: string,
+    title?: string,
+    objective?: string,
+    options?: { plan?: string; tasks?: string[] },
+  ): { board: Board; member: Member; tasks: BoardTask[] } {
     const resolved = this.store.resolveBoardForSession(sessionId);
+    let board: Board;
+    let member: Member;
     if (resolved) {
       this.activeBoardId = resolved.board.id;
       if (title || objective) {
-        const updated = this.store.getOrCreateBoard(resolved.board.coordinatorSessionId, title, objective);
-        this.maybePostStartBrief(updated);
-        return { board: updated, member: resolved.member };
+        board = this.store.getOrCreateBoard(resolved.board.coordinatorSessionId, title, objective);
+        member = resolved.member;
+        this.maybePostStartBrief(board, options?.plan);
+      } else {
+        board = resolved.board;
+        member = resolved.member;
       }
-      return resolved;
+    } else {
+      board = this.store.getOrCreateBoard(sessionId, title, objective);
+      this.activeBoardId = board.id;
+      member = this.store.getMemberByName(board.id, "coordinator")!;
+      this.maybePostStartBrief(board, options?.plan);
     }
-    const board = this.store.getOrCreateBoard(sessionId, title, objective);
-    this.activeBoardId = board.id;
-    const member = this.store.getMemberByName(board.id, "coordinator")!;
-    this.maybePostStartBrief(board);
-    return { board, member };
+
+    if (options?.tasks && options.tasks.length > 0) {
+      const existing = new Set(this.store.listTasks(board.id).map((t) => t.label.trim().toLowerCase()));
+      for (const raw of options.tasks) {
+        const label = String(raw || "").trim();
+        if (!label) continue;
+        const clipped = label.length > 120 ? label.slice(0, 117).trimEnd() + "..." : label;
+        const key = clipped.toLowerCase();
+        if (existing.has(key)) continue;
+        existing.add(key);
+        this.store.createTask(board.id, clipped, null);
+      }
+    }
+
+    return { board, member, tasks: this.store.listTasks(board.id) };
   }
 
   /** Post a visible `brief` the first time a board starts, so `swarm_start`
    *  never leaves an apparently-empty board (0 posts) behind. */
-  private maybePostStartBrief(board: Board): void {
+  private maybePostStartBrief(board: Board, plan?: string): void {
     try {
       const snap = this.store.getSnapshot(board.id, 1);
       if (snap && snap.posts.length > 0) return;
-      const body = board.objective
-        ? `Swarm started: ${board.title}. ${board.objective}`
-        : `Swarm board "${board.title}" started. Coordinator ready — spawn workers with swarm_add.`;
-      this.store.createPost({ boardId: board.id, authorName: "coordinator", kind: "brief", body });
+      const lines = [
+        board.objective
+          ? `Swarm started: ${board.title}. ${board.objective}`
+          : `Swarm board "${board.title}" started. Coordinator ready — spawn workers with swarm_add.`,
+      ];
+      if (plan && plan.trim()) {
+        lines.push("", "Plan:", plan.trim());
+      }
+      this.store.createPost({ boardId: board.id, authorName: "coordinator", kind: "brief", body: lines.join("\n") });
     } catch {
       // A start-brief is best-effort; never fail ensureBoard because of it.
     }
@@ -105,7 +140,7 @@ export class SwarmManager {
     let workspaceDir = this.worktree;
 
     if (workspaceMode === "share" || workspaceMode === "branch") {
-      workspaceDir = await this.createWorktree(input.boardId, input.name);
+      workspaceDir = await this.createWorktree(input.boardId, input.name, workspaceMode);
     }
 
     const model = input.model ?? this.config.roleModels?.[input.role] ?? this.config.defaultModel;
@@ -150,8 +185,25 @@ export class SwarmManager {
       .map((l) => l.trim())
       .find((l) => l.length > 0);
     const rawLabel = firstLine || `${input.name} (${input.role})`;
-    const taskLabel = rawLabel.length > 80 ? rawLabel.slice(0, 77).trimEnd() + "..." : rawLabel;
-    const task = this.store.createTask(input.boardId, taskLabel, input.name);
+    const taskLabel = rawLabel.length > 120 ? rawLabel.slice(0, 117).trimEnd() + "..." : rawLabel;
+    // Reuse an existing open unassigned task matching this worker's brief to avoid duplicates.
+    const existingOpen = this.store
+      .listTasks(input.boardId)
+      .find(
+        (t) =>
+          t.status === "open" &&
+          !t.assigneeName &&
+          t.label.trim().toLowerCase() === taskLabel.trim().toLowerCase(),
+      );
+    const task = existingOpen
+      ? this.store.updateTask({
+          boardId: input.boardId,
+          seq: existingOpen.seq,
+          status: "assigned",
+          assigneeName: input.name,
+          actorRole: "coordinator",
+        })
+      : this.store.createTask(input.boardId, taskLabel, input.name);
 
     await this.wakeMember(member, post, true);
     return { member, post, task };
@@ -162,7 +214,8 @@ export class SwarmManager {
     body: string;
     kind?: PostKind;
     channel?: string;
-  }): Promise<{ post: BoardPost; woken: string[] }> {
+    notify?: boolean;
+  }): Promise<{ post: BoardPost; woken: string[]; skipped: string[] }> {
     const { board, member } = this.ensureBoard(input.sessionId);
     const post = this.store.createPost({
       boardId: board.id,
@@ -172,15 +225,41 @@ export class SwarmManager {
       channel: input.channel,
     });
 
-    const targets = this.resolveWakeTargets(board.id, post);
     const woken: string[] = [];
+    const skipped: string[] = [];
+    if (input.notify === false) {
+      return { post, woken, skipped: ["notify_disabled"] };
+    }
+
+    const targets = this.resolveWakeTargets(board.id, post);
+    const now = Date.now();
+    const wakeCoordinator = process.env.OPENCODE_SWARM_WAKE_COORDINATOR !== "0";
+
     for (const target of targets) {
       if (target.name === member.name) continue;
       if (target.state === "killed") continue;
+      if (target.role === "coordinator") {
+        if (!wakeCoordinator) {
+          skipped.push(`${target.name}:disabled`);
+          continue;
+        }
+        if (!COORDINATOR_WAKE_KINDS.has(post.kind)) {
+          skipped.push(`${target.name}:non_actionable_kind`);
+          continue;
+        }
+      }
+      const wakeKey = `${board.id}:${target.name}`;
+      const lastWake = this.lastWakeAt.get(wakeKey) ?? 0;
+      const isFreshWorking =
+        target.state === "working" && target.lastActiveAt > 0 && now - target.lastActiveAt < FRESH_WORKING_MS;
+      if (lastWake > 0 && now - lastWake < WAKE_COOLDOWN_MS && isFreshWorking && post.kind !== "alert") {
+        skipped.push(`${target.name}:cooldown`);
+        continue;
+      }
       await this.wakeMember(target, post, false);
       woken.push(target.name);
     }
-    return { post, woken };
+    return { post, woken, skipped };
   }
 
   async killWorker(boardId: string, name: string): Promise<Member> {
@@ -267,16 +346,20 @@ export class SwarmManager {
 
   private async wakeMember(member: Member, post: BoardPost, isInitial: boolean): Promise<void> {
     if (!member.sessionId) return;
+    this.lastWakeAt.set(`${member.boardId}:${member.name}`, Date.now());
     this.store.updateMemberState(member.boardId, member.name, "working", {
       activity: isInitial ? "starting brief" : `reading #${post.boardSeq}`,
     });
 
+    const spannerHint = isInitial ? spannerCGBriefHint(detectSpannerCG(member.workspaceDir ?? this.worktree)) : null;
     const promptText = isInitial
       ? [
           `You are swarm worker "${member.name}" (role: ${member.role}) on board ${member.boardId}.`,
           `Workspace: ${member.workspaceDir ?? this.worktree}`,
           `Use board_post / board_read / board_claim / board_task to coordinate with peers and the coordinator.`,
-          `When finished or blocked, post a summary with @coordinator and stop (you will sleep at zero tokens until @mentioned again).`,
+          `Post routine progress with kind="progress" (or notify=false) so you don't queue interruptions.`,
+          ...(spannerHint ? [spannerHint] : []),
+          `When finished or blocked, post a summary (kind="done" or "alert") mentioning @coordinator and stop (you will sleep at zero tokens until @mentioned again).`,
           ``,
           `Brief (#${post.boardSeq}):`,
           member.brief,
@@ -285,7 +368,7 @@ export class SwarmManager {
           `[Swarm Board #${post.boardSeq} in ${post.channel} from @${post.authorName} (${post.kind})]`,
           post.body,
           ``,
-          `Use board_read for earlier context and board_post to reply.`,
+          `Use board_read for earlier context and board_post to reply (use kind="progress" for silent updates).`,
         ].join("\n");
 
     const model: ModelRef | undefined =
@@ -314,19 +397,87 @@ export class SwarmManager {
     }
   }
 
-  private async createWorktree(boardId: string, workerName: string): Promise<string> {
+  private async getGitRoot(dir: string): Promise<string | null> {
+    try {
+      const { stdout } = await execFileAsync("git", ["-C", dir, "rev-parse", "--show-toplevel"]);
+      const root = stdout.trim();
+      return root ? path.resolve(root) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  private async branchExists(repoRoot: string, branch: string): Promise<boolean> {
+    try {
+      await execFileAsync("git", ["-C", repoRoot, "show-ref", "--verify", "--quiet", `refs/heads/${branch}`]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async createWorktree(boardId: string, workerName: string, mode: "share" | "branch"): Promise<string> {
+    const repoRoot = await this.getGitRoot(this.worktree);
+    if (!repoRoot) {
+      throw new Error(
+        `Cannot create git worktree for workspace="${mode}" because "${this.worktree}" is not a git repository. Use workspace="inherit" or run inside a git repo.`,
+      );
+    }
+
     const base = path.join(os.tmpdir(), "opencode-swarm-worktrees", boardId, workerName);
     fs.mkdirSync(path.dirname(base), { recursive: true });
-    const branch = `swarm/${boardId}/${workerName}`;
-    await execFileAsync("git", ["worktree", "add", "-b", branch, base, "HEAD"], { cwd: this.worktree });
+    try {
+      await execFileAsync("git", ["-C", repoRoot, "worktree", "prune"]);
+    } catch {
+      // best-effort prune
+    }
+    if (fs.existsSync(base)) {
+      await this.removeWorktree(base);
+    }
+
+    if (mode === "share") {
+      await execFileAsync("git", ["-C", repoRoot, "worktree", "add", "--detach", base, "HEAD"]);
+      return base;
+    }
+
+    const baseBranch = `swarm/${boardId}/${workerName}`;
+    let branch = baseBranch;
+    for (let n = 2; n <= 50 && (await this.branchExists(repoRoot, branch)); n++) {
+      branch = `${baseBranch}-${n}`;
+    }
+    await execFileAsync("git", ["-C", repoRoot, "worktree", "add", "-b", branch, base, "HEAD"]);
     return base;
   }
 
   private async removeWorktree(dir: string): Promise<void> {
+    const repoRoot = (await this.getGitRoot(this.worktree)) ?? this.worktree;
+    let checkedOutBranch: string | null = null;
     try {
-      await execFileAsync("git", ["worktree", "remove", "--force", dir], { cwd: this.worktree });
+      const { stdout } = await execFileAsync("git", ["-C", dir, "rev-parse", "--abbrev-ref", "HEAD"]);
+      const b = stdout.trim();
+      if (b && b !== "HEAD" && b.startsWith("swarm/")) {
+        checkedOutBranch = b;
+      }
+    } catch {
+      // directory may already be gone or detached
+    }
+    try {
+      await execFileAsync("git", ["-C", repoRoot, "worktree", "remove", "--force", dir]);
     } catch {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+    try {
+      await execFileAsync("git", ["-C", repoRoot, "worktree", "prune"]);
+    } catch {
+      // best-effort prune
+    }
+    if (checkedOutBranch) {
+      // Only delete if cleanly merged (-d, never -D) so unmerged worker commits are preserved.
+      try {
+        await execFileAsync("git", ["-C", repoRoot, "branch", "-d", checkedOutBranch]);
+      } catch {
+        // branch has unmerged commits; keep it intentionally
+      }
     }
   }
 }

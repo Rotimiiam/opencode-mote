@@ -61,17 +61,39 @@ const ASSET_MIME: Record<string, string> = {
 
 const COOKIE_NAME = "swarm_board_token";
 
+export interface HttpResolveResult {
+  store: BoardStore;
+  activeBoardId: string | null;
+}
+
 export class HttpBoardServer {
   private server: http.Server | null = null;
   private token: string;
   private port = 0;
   private store: BoardStore;
   private getActiveBoardId: () => string | null;
+  private resolveRuntime?: (opts?: { boardId?: string | null; sessionID?: string | null }) => HttpResolveResult;
 
-  constructor(store: BoardStore, getActiveBoardId: () => string | null) {
+  constructor(
+    store: BoardStore,
+    getActiveBoardId: () => string | null,
+    resolveRuntime?: (opts?: { boardId?: string | null; sessionID?: string | null }) => HttpResolveResult,
+  ) {
     this.store = store;
     this.getActiveBoardId = getActiveBoardId;
+    this.resolveRuntime = resolveRuntime;
     this.token = crypto.randomBytes(24).toString("hex");
+  }
+
+  private pickTarget(opts?: { boardId?: string | null; sessionID?: string | null }): HttpResolveResult {
+    if (this.resolveRuntime) {
+      try {
+        return this.resolveRuntime(opts);
+      } catch {
+        // fall through to bound store
+      }
+    }
+    return { store: this.store, activeBoardId: this.getActiveBoardId() };
   }
 
   async start(preferredPort = 0): Promise<string> {
@@ -148,10 +170,26 @@ export class HttpBoardServer {
 
     const url = new URL(req.url || "/", `http://${host}`);
 
+    // Liveness endpoint (loopback bind only).
+    if (url.pathname === "/api/health") {
+      res.writeHead(200, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ ok: true, port: this.port }));
+      return;
+    }
+
     // GUI discovery endpoint (loopback bind only): panel learns port/token/board here.
     if (url.pathname === "/api/gui-info") {
-      const latest = this.store.getLatestBoard();
-      const snapshot = latest ? this.store.getSnapshot(latest.id, 50) : null;
+      const reqSid = url.searchParams.get("sessionID") || url.searchParams.get("sessionId") || null;
+      const reqBoardId = url.searchParams.get("boardId") || null;
+      const target = this.pickTarget({ sessionID: reqSid, boardId: reqBoardId });
+      const latest = reqBoardId
+        ? target.store.getBoard(reqBoardId)
+        : target.activeBoardId
+          ? target.store.getBoard(target.activeBoardId)
+          : reqSid
+            ? null
+            : target.store.getLatestBoard();
+      const snapshot = latest ? target.store.getSnapshot(latest.id, 50) : null;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(
         JSON.stringify({
@@ -199,13 +237,17 @@ export class HttpBoardServer {
     );
 
     if (url.pathname === "/api/snapshot") {
-      const boardId = url.searchParams.get("boardId") || this.getActiveBoardId() || this.store.getLatestBoard()?.id;
+      const reqBoardId = url.searchParams.get("boardId") || null;
+      const reqSid = url.searchParams.get("sessionID") || url.searchParams.get("sessionId") || null;
+      const target = this.pickTarget({ boardId: reqBoardId, sessionID: reqSid });
+      const boardId =
+        reqBoardId || target.activeBoardId || (reqSid ? null : target.store.getLatestBoard()?.id) || null;
       if (!boardId) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ empty: true }));
         return;
       }
-      const snapshot = this.store.getSnapshot(boardId, 200);
+      const snapshot = target.store.getSnapshot(boardId, 200);
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(snapshot ?? { empty: true }));
       return;
@@ -213,15 +255,16 @@ export class HttpBoardServer {
 
     // Colony-compatible adapter API used by the copied Colony board assets.
     if (url.pathname === "/api/colony") {
-      const boardId =
-        url.searchParams.get("colonyId") || this.getActiveBoardId() || this.store.getLatestBoard()?.id || "";
-      const board = boardId ? this.store.getBoard(boardId) : this.store.getLatestBoard();
+      const reqBoardId = url.searchParams.get("colonyId") || null;
+      const target = this.pickTarget({ boardId: reqBoardId });
+      const boardId = reqBoardId || target.activeBoardId || target.store.getLatestBoard()?.id || "";
+      const board = boardId ? target.store.getBoard(boardId) : target.store.getLatestBoard();
       if (!board) {
         res.writeHead(200, { "Content-Type": "application/json" });
         res.end(JSON.stringify({ colony: null }));
         return;
       }
-      const payload = buildColonyPayload(this.store, board.id, url.searchParams.get("conversationId") || "");
+      const payload = buildColonyPayload(target.store, board.id, url.searchParams.get("conversationId") || "");
       const etag = crypto.createHash("sha1").update(JSON.stringify(payload)).digest("hex").slice(0, 12);
       const etagParam = url.searchParams.get("etag");
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -234,8 +277,9 @@ export class HttpBoardServer {
     }
 
     if (url.pathname === "/api/colony/raw") {
-      const boardId =
-        url.searchParams.get("colonyId") || this.getActiveBoardId() || this.store.getLatestBoard()?.id || "";
+      const reqBoardId = url.searchParams.get("colonyId") || null;
+      const target = this.pickTarget({ boardId: reqBoardId });
+      const boardId = reqBoardId || target.activeBoardId || target.store.getLatestBoard()?.id || "";
       const raw = url.searchParams.get("colonyId") ? "" : "";
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify({ colony: boardId || null, raw: { board: raw, members: "", view: "" } }));

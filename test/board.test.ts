@@ -1,9 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
+import { execFileSync } from "node:child_process";
 import { parseMentions, redactSecrets, validateMemberName, matchGlob } from "../src/parser.js";
-import { BoardStore } from "../src/store.js";
+import { BoardStore, resolveCanonicalRepoRoot } from "../src/store.js";
 import { HttpBoardServer } from "../src/http.js";
 import { SessionClient, SwarmManager } from "../src/manager.js";
+import { detectSpannerCG } from "../src/spannercg.js";
 
 test("parser: fence-aware mentions and channels", () => {
   const body = [
@@ -308,5 +313,261 @@ test("manager: spawnWorker creates an assigned task and killWorker marks it bloc
     assert.equal(snap?.tasks[0].status, "blocked");
   } finally {
     store.close();
+  }
+});
+
+test("manager: ensureBoard records plan/tasks and spawnWorker links matching open task", async () => {
+  const store = new BoardStore(":memory:");
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: "ses_linked" } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board, tasks } = mgr.ensureBoard("ses_coord", "Plan Test", "Ship feature", {
+      plan: "1. Build API\n2. Verify",
+      tasks: ["Build API", "Verify API", "Build API"],
+    });
+    assert.equal(tasks.length, 2, "duplicate task label deduplicated");
+    assert.equal(tasks[0].status, "open");
+    assert.match(store.getSnapshot(board.id, 5)?.posts[0].body ?? "", /Plan:\n1\. Build API/);
+
+    const { task } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "builder",
+      role: "fixer",
+      brief: "Build API\nExpose /api/health endpoint.",
+    });
+    assert.equal(task.seq, tasks[0].seq, "reused existing open task instead of duplicating");
+    assert.equal(task.assigneeName, "builder");
+    assert.equal(task.status, "assigned");
+    assert.equal(store.listTasks(board.id).length, 2);
+  } finally {
+    store.close();
+  }
+});
+
+test("manager: smart wake policy avoids flooding coordinator and respects notify=false and cooldown", async () => {
+  const store = new BoardStore(":memory:");
+  const prompts: Array<{ id: string; text: string }> = [];
+  let seq = 1;
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: `ses_w_${seq++}` } };
+      },
+      async promptAsync(input) {
+        prompts.push({ id: input.path.id, text: input.body.parts[0].text });
+      },
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Wake Test");
+    await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "w1",
+      role: "fixer",
+      brief: "Work on task",
+    });
+    const w1 = store.getMemberByName(board.id, "w1")!;
+    const afterSpawn = prompts.length;
+
+    // Routine progress mentioning @coordinator must NOT queue a wake.
+    const r1 = await mgr.postAndNotify({
+      sessionId: w1.sessionId!,
+      kind: "progress",
+      body: "@coordinator still working on step 1",
+    });
+    assert.deepEqual(r1.woken, []);
+    assert.ok(r1.skipped.includes("coordinator:non_actionable_kind"));
+    assert.equal(prompts.length, afterSpawn);
+
+    // notify=false suppresses all wakeups.
+    const r2 = await mgr.postAndNotify({
+      sessionId: w1.sessionId!,
+      kind: "done",
+      body: "@coordinator quiet completion",
+      notify: false,
+    });
+    assert.deepEqual(r2.woken, []);
+    assert.deepEqual(r2.skipped, ["notify_disabled"]);
+    assert.equal(prompts.length, afterSpawn);
+
+    // Actionable done DOES wake coordinator.
+    const r3 = await mgr.postAndNotify({
+      sessionId: w1.sessionId!,
+      kind: "done",
+      body: "@coordinator finished task",
+    });
+    assert.deepEqual(r3.woken, ["coordinator"]);
+    assert.equal(prompts.length, afterSpawn + 1);
+
+    // Immediate second non-alert wake hits cooldown while coordinator is fresh-working.
+    const r4 = await mgr.postAndNotify({
+      sessionId: w1.sessionId!,
+      kind: "handoff",
+      body: "@coordinator extra handoff",
+    });
+    assert.deepEqual(r4.woken, []);
+    assert.ok(r4.skipped.includes("coordinator:cooldown"));
+    assert.equal(prompts.length, afterSpawn + 1);
+
+    // Alert bypasses cooldown.
+    const r5 = await mgr.postAndNotify({
+      sessionId: w1.sessionId!,
+      kind: "alert",
+      body: "@coordinator urgent failure",
+    });
+    assert.deepEqual(r5.woken, ["coordinator"]);
+    assert.equal(prompts.length, afterSpawn + 2);
+  } finally {
+    store.close();
+  }
+});
+
+test("worktree: canonical repo root, share/branch isolation, cleanup, and non-git error", async () => {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-wt-test-"));
+  const repoDir = path.join(tmpRoot, "repo");
+  const nonGitDir = path.join(tmpRoot, "nongit");
+  fs.mkdirSync(repoDir, { recursive: true });
+  fs.mkdirSync(nonGitDir, { recursive: true });
+
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: "ses_wt_" + Math.random().toString(36).slice(2, 8) } };
+      },
+      async promptAsync() {},
+    },
+  };
+
+  try {
+    // Non-git dir rejects branch/share explicitly instead of crashing cryptically.
+    const nonGitStore = new BoardStore(":memory:");
+    try {
+      const nonGitMgr = new SwarmManager(nonGitStore, mockClient, nonGitDir);
+      const { board } = nonGitMgr.ensureBoard("ses_ng", "NonGit");
+      await assert.rejects(
+        () =>
+          nonGitMgr.spawnWorker({
+            boardId: board.id,
+            coordinatorSessionId: "ses_ng",
+            name: "w1",
+            role: "fixer",
+            brief: "Try worktree",
+            workspaceMode: "branch",
+          }),
+        /not a git repository/,
+      );
+    } finally {
+      nonGitStore.close();
+    }
+
+    // Init real git repo.
+    execFileSync("git", ["init", "-b", "main"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.email", "test@example.com"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "ignore" });
+    fs.writeFileSync(path.join(repoDir, "README.md"), "hello\n");
+    execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "ignore" });
+    execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "ignore" });
+
+    const dataDir = path.join(tmpRoot, "data");
+    const storeMain = new BoardStore(repoDir, dataDir);
+    try {
+      const mgr = new SwarmManager(storeMain, mockClient, repoDir);
+      const { board } = mgr.ensureBoard("ses_git", "Git Swarm");
+
+      // share creates a detached linked worktree that resolves to the SAME board.db hash.
+      const { member: shared } = await mgr.spawnWorker({
+        boardId: board.id,
+        coordinatorSessionId: "ses_git",
+        name: "s1",
+        role: "explorer",
+        brief: "Read repo",
+        workspaceMode: "share",
+      });
+      assert.ok(shared.workspaceDir && fs.existsSync(shared.workspaceDir));
+      assert.equal(
+        resolveCanonicalRepoRoot(shared.workspaceDir),
+        resolveCanonicalRepoRoot(repoDir),
+        "linked worktree maps to main repo canonical root",
+      );
+      const storeFromWt = new BoardStore(shared.workspaceDir, dataDir);
+      try {
+        assert.equal(storeFromWt.dbPath, storeMain.dbPath, "worktree opens exact same board.db");
+      } finally {
+        storeFromWt.close();
+      }
+      await mgr.killWorker(board.id, "s1");
+      assert.ok(!fs.existsSync(shared.workspaceDir), "share worktree cleaned up");
+
+      // branch creates an isolated branch worktree and tolerates re-creation cleanly.
+      const { member: b1 } = await mgr.spawnWorker({
+        boardId: board.id,
+        coordinatorSessionId: "ses_git",
+        name: "b1",
+        role: "fixer",
+        brief: "Edit on branch",
+        workspaceMode: "branch",
+      });
+      assert.ok(b1.workspaceDir && fs.existsSync(b1.workspaceDir));
+      const branchName = execFileSync("git", ["-C", b1.workspaceDir, "rev-parse", "--abbrev-ref", "HEAD"], {
+        encoding: "utf8",
+      }).trim();
+      assert.match(branchName, /^swarm\//);
+      await mgr.killWorker(board.id, "b1");
+      assert.ok(!fs.existsSync(b1.workspaceDir), "branch worktree cleaned up");
+    } finally {
+      storeMain.close();
+    }
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("http: /api/health and cross-store resolveRuntime via sessionID", async () => {
+  const storeA = new BoardStore(":memory:");
+  const storeB = new BoardStore(":memory:");
+  const boardB = storeB.getOrCreateBoard("ses_b", "Remote Board");
+  const server = new HttpBoardServer(
+    storeA,
+    () => null,
+    (opts) => {
+      if (opts?.sessionID === "ses_b") {
+        return { store: storeB, activeBoardId: boardB.id };
+      }
+      return { store: storeA, activeBoardId: null };
+    },
+  );
+  try {
+    await server.start(0);
+    const base = server.getBaseUrl();
+    const health = await fetch(`${base}/api/health`).then((r) => r.json() as Promise<any>);
+    assert.equal(health.ok, true);
+    const guiInfo = await fetch(`${base}/api/gui-info?sessionID=ses_b`).then((r) => r.json() as Promise<any>);
+    assert.equal(guiInfo.board.title, "Remote Board");
+  } finally {
+    await server.stop();
+    storeA.close();
+    storeB.close();
+  }
+});
+
+test("spannercg: detects repoId without throwing when unconfigured", () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "swarm-scg-"));
+  try {
+    fs.writeFileSync(path.join(tmp, "spannercg.json"), JSON.stringify({ repoId: "demo-repo" }));
+    const status = detectSpannerCG(tmp);
+    assert.equal(status.repoId, "demo-repo");
+    assert.ok(status.repoConfigPath?.endsWith("spannercg.json"));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
   }
 });

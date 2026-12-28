@@ -3,8 +3,9 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { z } from "zod";
 import { BoardStore } from "./store.js";
-import { HttpBoardServer } from "./http.js";
+import { HttpBoardServer, HttpResolveResult } from "./http.js";
 import { SessionClient, SwarmManager } from "./manager.js";
+import { detectSpannerCG } from "./spannercg.js";
 import { SwarmBoardConfig } from "./types.js";
 
 export * from "./types.js";
@@ -12,6 +13,7 @@ export * from "./parser.js";
 export * from "./store.js";
 export * from "./http.js";
 export * from "./manager.js";
+export * from "./spannercg.js";
 
 interface PluginInputLike {
   client: SessionClient;
@@ -31,23 +33,18 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
   const worktree = input.worktree || input.directory;
   const store = new BoardStore(worktree, config.dataDir);
   const manager = new SwarmManager(store, input.client, worktree, config);
-  const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
+  publishSharedRuntime(store, manager);
 
   let boardUrl: string | null = null;
+  let holdsHttp = false;
   if (config.httpEnabled !== false) {
-    try {
-      boardUrl = await httpServer.start(config.httpPort ?? 6199); sharedBoardUrl = boardUrl;
-    } catch {
-      boardUrl = null;
-    }
+    boardUrl = await acquireSharedHttpServer(config.httpPort ?? 6199, store, manager);
+    holdsHttp = boardUrl !== null;
   }
 
-  let rpcCleanup: (() => void | Promise<void>) | undefined;
+  let holdsRpc = false;
   try {
-    const rpcReg = await (input as any)?.rpc?.register?.(SWARM_RPC_DEF, rpcHandlers);
-    if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
-      rpcCleanup = () => rpcReg.dispose();
-    }
+    holdsRpc = await acquireSharedRpc((input as any)?.rpc);
   } catch {
     // RPC registration is optional; GUI falls back to HTTP gui-info.
   }
@@ -55,19 +52,29 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
   return {
     tool: {
       swarm_start: {
-        description: "Initialize or update the swarm board for the current session.",
+        description: "Initialize or update the swarm board for the current session (optionally recording a plan and task list).",
         args: {
           title: z.string().min(1).max(120).optional().describe("Short title for the swarm"),
           objective: z.string().max(4000).optional().describe("High-level goal of the swarm"),
+          plan: z.string().max(8000).optional().describe("Concise execution plan posted with the opening brief"),
+          tasks: z.array(z.string().min(1).max(200)).max(40).optional().describe("Initial tasks to create on the board"),
         },
-        async execute(args: { title?: string; objective?: string }, ctx: ToolContextLike) {
-          const { board } = manager.ensureBoard(ctx.sessionID, args.title, args.objective);
+        async execute(
+          args: { title?: string; objective?: string; plan?: string; tasks?: string[] },
+          ctx: ToolContextLike,
+        ) {
+          const { board, tasks } = manager.ensureBoard(ctx.sessionID, args.title, args.objective, {
+            plan: args.plan,
+            tasks: args.tasks,
+          });
           return JSON.stringify(
             {
               boardId: board.id,
               title: board.title,
               objective: board.objective,
-              url: boardUrl,
+              tasks: tasks.map((t) => ({ seq: t.seq, label: t.label, assignee: t.assigneeName, status: t.status })),
+              spannercg: detectSpannerCG(worktree),
+              url: boardUrl ?? sharedBoardUrl,
             },
             null,
             2,
@@ -147,7 +154,11 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
         async execute(args: { limit?: number }, ctx: ToolContextLike) {
           const { board } = manager.ensureBoard(ctx.sessionID);
           const snapshot = store.getSnapshot(board.id, args.limit ?? 20);
-          return JSON.stringify({ url: boardUrl, ...snapshot }, null, 2);
+          return JSON.stringify(
+            { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...snapshot },
+            null,
+            2,
+          );
         },
       },
 
@@ -165,7 +176,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
 
       board_post: {
         description:
-          "Post a message to the shared swarm board. Mentioning @name or @all outside code fences automatically wakes those workers.",
+          "Post a message to the shared swarm board. Actionable mentions (@name/@all) wake idle workers; routine progress posts stay quiet for the coordinator unless notify=true.",
         args: {
           body: z.string().min(1).describe("Post body (max 64 KiB; secrets are automatically redacted)"),
           kind: z
@@ -173,20 +184,23 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
             .optional()
             .describe("Post kind (default: progress)"),
           channel: z.string().optional().describe("Channel name (default: #general)"),
+          notify: z.boolean().optional().describe("Set false to post without queueing wakeup prompts"),
         },
         async execute(
           args: {
             body: string;
             kind?: "brief" | "progress" | "handoff" | "question" | "verdict" | "done" | "alert" | "system";
             channel?: string;
+            notify?: boolean;
           },
           ctx: ToolContextLike,
         ) {
-          const { post, woken } = await manager.postAndNotify({
+          const { post, woken, skipped } = await manager.postAndNotify({
             sessionId: ctx.sessionID,
             body: args.body,
             kind: args.kind,
             channel: args.channel,
+            notify: args.notify,
           });
           return JSON.stringify(
             {
@@ -195,6 +209,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
               author: post.authorName,
               mentions: post.mentions,
               woken,
+              skipped,
             },
             null,
             2,
@@ -341,15 +356,14 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
     },
 
     dispose: async () => {
-      if (rpcCleanup) {
-        try {
-          await rpcCleanup();
-        } catch {
-          // ignore RPC cleanup errors
-        }
+      if (holdsRpc) await releaseSharedRpc();
+      if (holdsHttp) await releaseSharedHttpServer();
+      unpublishSharedRuntime(store, manager);
+      try {
+        store.close();
+      } catch {
+        // ignore close errors
       }
-      await httpServer.stop();
-      store.close();
     },
   };
 }
@@ -397,6 +411,134 @@ const sharedRuntimes: SharedRuntime[] = [];
 let sharedStore: BoardStore | null = null;
 let sharedManager: SwarmManager | null = null;
 let sharedBoardUrl: string | null = null;
+let sharedHttpServer: HttpBoardServer | null = null;
+let sharedHttpRefs = 0;
+let sharedHttpInit: Promise<string | null> | null = null;
+let sharedRpcCleanup: (() => void | Promise<void>) | null = null;
+let sharedRpcRefs = 0;
+let sharedRpcRegistered = false;
+let sharedRpcInit: Promise<boolean> | null = null;
+
+function resolveHttpTarget(opts?: { boardId?: string | null; sessionID?: string | null }): HttpResolveResult {
+  if (opts?.boardId) {
+    scanDiskRuntimes();
+    for (const rt of sharedRuntimes) {
+      try {
+        if (rt.store.getBoard(opts.boardId)) {
+          return { store: rt.store, activeBoardId: opts.boardId };
+        }
+      } catch {
+        // skip closed/unreadable store
+      }
+    }
+  }
+  const picked = pickBestRuntime(opts?.sessionID ?? null);
+  return { store: picked.store, activeBoardId: picked.boardId };
+}
+
+async function acquireSharedHttpServer(
+  preferredPort: number,
+  fallbackStore: BoardStore,
+  fallbackManager: SwarmManager,
+): Promise<string | null> {
+  sharedHttpRefs += 1;
+  if (sharedHttpServer && sharedBoardUrl) return sharedBoardUrl;
+  if (sharedHttpInit) return sharedHttpInit;
+  sharedHttpInit = (async () => {
+    try {
+      const srv = new HttpBoardServer(
+        fallbackStore,
+        () => fallbackManager.getActiveBoardId(),
+        resolveHttpTarget,
+      );
+      const url = await srv.start(preferredPort);
+      sharedHttpServer = srv;
+      sharedBoardUrl = url;
+      return url;
+    } catch {
+      return null;
+    } finally {
+      sharedHttpInit = null;
+    }
+  })();
+  const url = await sharedHttpInit;
+  if (!url) sharedHttpRefs = Math.max(0, sharedHttpRefs - 1);
+  return url;
+}
+
+async function releaseSharedHttpServer(): Promise<void> {
+  sharedHttpRefs = Math.max(0, sharedHttpRefs - 1);
+  if (sharedHttpRefs > 0 || !sharedHttpServer) return;
+  const srv = sharedHttpServer;
+  sharedHttpServer = null;
+  sharedBoardUrl = null;
+  try {
+    await srv.stop();
+  } catch {
+    // ignore stop errors
+  }
+}
+
+async function acquireSharedRpc(rpcApi: any): Promise<boolean> {
+  if (!rpcApi || typeof rpcApi.register !== "function") return false;
+  if (sharedRpcRegistered) {
+    sharedRpcRefs += 1;
+    return true;
+  }
+  if (sharedRpcInit) {
+    const ok = await sharedRpcInit;
+    if (ok) sharedRpcRefs += 1;
+    return ok;
+  }
+  sharedRpcInit = (async () => {
+    try {
+      const rpcReg = await rpcApi.register(SWARM_RPC_DEF, rpcHandlers);
+      sharedRpcRegistered = true;
+      if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
+        sharedRpcCleanup = () => rpcReg.dispose();
+      }
+      return true;
+    } catch {
+      return false;
+    } finally {
+      sharedRpcInit = null;
+    }
+  })();
+  const ok = await sharedRpcInit;
+  if (ok) sharedRpcRefs += 1;
+  return ok;
+}
+
+async function releaseSharedRpc(): Promise<void> {
+  sharedRpcRefs = Math.max(0, sharedRpcRefs - 1);
+  if (sharedRpcRefs > 0) return;
+  sharedRpcRegistered = false;
+  const cleanup = sharedRpcCleanup;
+  sharedRpcCleanup = null;
+  if (cleanup) {
+    try {
+      await cleanup();
+    } catch {
+      // ignore RPC cleanup errors
+    }
+  }
+}
+
+function unpublishSharedRuntime(store: BoardStore, manager: SwarmManager) {
+  for (let i = sharedRuntimes.length - 1; i >= 0; i--) {
+    if (sharedRuntimes[i]!.store === store && sharedRuntimes[i]!.manager === manager) {
+      sharedRuntimes.splice(i, 1);
+    }
+  }
+  if (store.dbPath && store.dbPath !== ":memory:") {
+    scannedDbPaths.delete(store.dbPath);
+  }
+  if (sharedStore === store) {
+    const next = sharedRuntimes[sharedRuntimes.length - 1] ?? null;
+    sharedStore = next?.store ?? null;
+    sharedManager = next?.manager ?? null;
+  }
+}
 
 function ensureSharedRuntime(worktreeHint?: string): SharedRuntime {
   if (sharedRuntimes.length === 0 && !sharedStore) {
@@ -673,22 +815,14 @@ async function setupV2(ctx: any) {
     createV2SessionClient(ctx, worktree) ?? (ctx?.client as SessionClient | undefined) ?? stubClient;
   const manager = new SwarmManager(store, client, worktree, config);
   publishSharedRuntime(store, manager);
-  const httpServer = new HttpBoardServer(store, () => manager.getActiveBoardId());
   let boardUrl: string | null = null;
-  try {
-    boardUrl = await httpServer.start(6199); sharedBoardUrl = boardUrl;
-  } catch {
-    boardUrl = null;
-  }
+  let holdsHttp = false;
+  boardUrl = await acquireSharedHttpServer(6199, store, manager);
+  holdsHttp = boardUrl !== null;
 
+  let holdsRpc = false;
   try {
-    const rpcApi = ctx?.rpc;
-    if (rpcApi && typeof rpcApi.register === "function") {
-      const rpcReg = await rpcApi.register(SWARM_RPC_DEF, rpcHandlers);
-      if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
-        registrations.push(rpcReg);
-      }
-    }
+    holdsRpc = await acquireSharedRpc(ctx?.rpc);
   } catch (err) {
     console.warn("[swarm-board] rpc register failed", String((err as any)?.message ?? err));
   }
@@ -698,8 +832,22 @@ async function setupV2(ctx: any) {
     if (!sessionId) throw new Error(`Tool ${name} requires a sessionID in context.`);
     switch (name) {
       case "swarm_start": {
-        const { board } = manager.ensureBoard(sessionId, input?.title, input?.objective);
-        return JSON.stringify({ boardId: board.id, title: board.title, objective: board.objective, url: boardUrl }, null, 2);
+        const { board, tasks } = manager.ensureBoard(sessionId, input?.title, input?.objective, {
+          plan: input?.plan,
+          tasks: Array.isArray(input?.tasks) ? input.tasks : undefined,
+        });
+        return JSON.stringify(
+          {
+            boardId: board.id,
+            title: board.title,
+            objective: board.objective,
+            tasks: tasks.map((t) => ({ seq: t.seq, label: t.label, assignee: t.assigneeName, status: t.status })),
+            spannercg: detectSpannerCG(worktree),
+            url: boardUrl ?? sharedBoardUrl,
+          },
+          null,
+          2,
+        );
       }
       case "swarm_add": {
         const { board } = manager.ensureBoard(sessionId);
@@ -729,7 +877,11 @@ async function setupV2(ctx: any) {
       }
       case "swarm_status": {
         const { board } = manager.ensureBoard(sessionId);
-        return JSON.stringify({ url: boardUrl, ...store.getSnapshot(board.id, input?.limit ?? 20) }, null, 2);
+        return JSON.stringify(
+          { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...store.getSnapshot(board.id, input?.limit ?? 20) },
+          null,
+          2,
+        );
       }
       case "swarm_kill": {
         const { board } = manager.ensureBoard(sessionId);
@@ -737,13 +889,18 @@ async function setupV2(ctx: any) {
         return JSON.stringify({ killed: member.name, state: member.state }, null, 2);
       }
       case "board_post": {
-        const { post, woken } = await manager.postAndNotify({
+        const { post, woken, skipped } = await manager.postAndNotify({
           sessionId,
           body: input.body,
           kind: input.kind,
           channel: input.channel,
+          notify: input.notify,
         });
-        return JSON.stringify({ seq: post.boardSeq, channel: post.channel, author: post.authorName, mentions: post.mentions, woken }, null, 2);
+        return JSON.stringify(
+          { seq: post.boardSeq, channel: post.channel, author: post.authorName, mentions: post.mentions, woken, skipped },
+          null,
+          2,
+        );
       }
       case "board_read": {
         const { board } = manager.ensureBoard(sessionId);
@@ -789,8 +946,16 @@ async function setupV2(ctx: any) {
   const toolDefs: Array<{ name: string; description: string; input: Record<string, any> }> = [
     {
       name: "swarm_start",
-      description: "Initialize or update the swarm board for the current session.",
-      input: { type: "object", properties: { title: { type: "string" }, objective: { type: "string" } } },
+      description: "Initialize or update the swarm board for the current session (optionally recording a plan and task list).",
+      input: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          objective: { type: "string" },
+          plan: { type: "string" },
+          tasks: { type: "array", items: { type: "string" } },
+        },
+      },
     },
     {
       name: "swarm_add",
@@ -821,13 +986,14 @@ async function setupV2(ctx: any) {
     },
     {
       name: "board_post",
-      description: "Post to the shared swarm board; @mentions wake workers.",
+      description: "Post to the shared swarm board; actionable @mentions wake idle workers without flooding the coordinator on progress posts.",
       input: {
         type: "object",
         properties: {
           body: { type: "string" },
           kind: { type: "string", enum: KIND_ENUM },
           channel: { type: "string" },
+          notify: { type: "boolean" },
         },
         required: ["body"],
       },
@@ -926,7 +1092,9 @@ async function setupV2(ctx: any) {
         // ignore cleanup errors
       }
     }
-    void httpServer.stop();
+    if (holdsRpc) void releaseSharedRpc();
+    if (holdsHttp) void releaseSharedHttpServer();
+    unpublishSharedRuntime(store, manager);
     try {
       store.close();
     } catch {

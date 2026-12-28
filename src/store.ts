@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
+import { execFileSync } from "node:child_process";
 import * as os from "node:os";
 import {
   Board,
@@ -47,6 +48,47 @@ export interface ReadPostsOptions {
   maxBytes?: number;
 }
 
+/**
+ * Resolves a git working tree or linked worktree to its canonical main repository
+ * root via `git rev-parse --git-common-dir`, so every worktree and subdirectory
+ * shares one board.db instead of creating fragmented per-worktree databases.
+ * Falls back to `path.resolve(dirPath)` outside git repositories.
+ */
+function safeRealpath(target: string): string {
+  const abs = path.resolve(target);
+  try {
+    return fs.realpathSync(abs);
+  } catch {
+    return abs;
+  }
+}
+
+export function resolveCanonicalRepoRoot(dirPath: string): string {
+  const abs = safeRealpath(dirPath || process.cwd());
+  try {
+    const rawCommon = execFileSync("git", ["-C", abs, "rev-parse", "--git-common-dir"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    }).trim();
+    if (rawCommon) {
+      const commonDir = safeRealpath(path.resolve(abs, rawCommon));
+      if (path.basename(commonDir) === ".git") {
+        return path.dirname(commonDir);
+      }
+    }
+    const topLevel = execFileSync("git", ["-C", abs, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 3000,
+    }).trim();
+    if (topLevel) return safeRealpath(topLevel);
+  } catch {
+    // Not a git repo (or git unavailable): fall back to the resolved path.
+  }
+  return abs;
+}
+
 export class BoardStore {
   private db: DatabaseSync;
   private jsonlPath: string;
@@ -71,7 +113,8 @@ export class BoardStore {
       }
     } else {
       const base = dataDir ?? path.join(os.homedir(), ".opencode-swarm-board");
-      const hash = crypto.createHash("sha256").update(path.resolve(resolvedPath)).digest("hex").slice(0, 16);
+      const canonical = resolveCanonicalRepoRoot(resolvedPath);
+      const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
       const dir = path.join(base, hash);
       fs.mkdirSync(dir, { recursive: true });
       this.dbPath = path.join(dir, "board.db");

@@ -89,6 +89,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let info = null;
   let infoError = null;
   let lastRpcDiag = "";
+  let consecutivePollFailures = 0;
   let pollTimer = null;
   let animTimer = null;
   let boostUntil = 0;
@@ -459,19 +460,37 @@ module.exports = plugin.defineWindow((ctx) => {
       rpcErr = "RPC error: " + (err && err.message ? String(err.message) : String(err));
     }
     if (!ok) {
+      consecutivePollFailures += 1;
       if (typeof fetch === "function") {
         try {
-          const res = await fetch(GUI_INFO_URL);
+          const url = panelSessionId
+            ? GUI_INFO_URL + "?sessionID=" + encodeURIComponent(panelSessionId)
+            : GUI_INFO_URL;
+          const res = await fetch(url);
           if (!res.ok) throw new Error("HTTP " + res.status);
           info = await res.json();
           infoError = null;
+          consecutivePollFailures = 0;
           ok = true;
         } catch (err) {
-          infoError = rpcErr || (err && err.message ? String(err.message) : String(err));
+          // Keep last valid board state across transient reload/RPC 400 bursts.
+          const errMsg = rpcErr || (err && err.message ? String(err.message) : String(err));
+          if (!info && consecutivePollFailures >= 3) {
+            infoError = errMsg;
+          } else if (info && consecutivePollFailures >= 5) {
+            infoError = errMsg;
+          }
         }
       } else {
-        infoError = rpcErr || "Board server unreachable";
+        const errMsg = rpcErr || "Board server unreachable";
+        if (!info && consecutivePollFailures >= 3) {
+          infoError = errMsg;
+        } else if (info && consecutivePollFailures >= 5) {
+          infoError = errMsg;
+        }
       }
+    } else {
+      consecutivePollFailures = 0;
     }
     if (contrib && typeof contrib.Refresh === "function") {
       try {
@@ -1494,7 +1513,7 @@ module.exports = plugin.defineWindow((ctx) => {
           variant: "outline",
           onPress: () => {
             try {
-              System.OpenExternal(BOARD_EMBED_URL);
+              System.OpenExternal(buildBoardUrl(currentBoardUrl(), false) || BOARD_EMBED_URL);
             } catch {
               // ignore
             }
