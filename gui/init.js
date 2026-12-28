@@ -8,8 +8,8 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const ANIM_INTERVAL_MS = 16;
-const PANEL_ANIM_INTERVAL_MS = 50;
+const ANIM_INTERVAL_MS = 120;
+const PANEL_ANIM_INTERVAL_MS = 250;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
 
@@ -2143,7 +2143,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     if (blob.state === "hibernating" || blob.state === "idle") {
-      for (let k = 0; k < 4; k++) {
+      for (let k = 0; k < 2; k++) {
         const phase = animate ? ((sec * 16 + k * 8 + idx * 4) % 32) / 32 : k / 4;
         const zx = cx + (18 + phase * 16) * scale;
         const zy = cy - (20 + phase * 30) * scale;
@@ -2246,7 +2246,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
 
     // Drifting pollen motes across the whole panel.
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 6; i++) {
       const bx = 20 + ((i * 97) % Math.max(40, PANEL_W - 40));
       const drift = animate ? (sec * (7 + (i % 4) * 2.2)) % 300 : (i * 23) % 180;
       const by = PANEL_H - 20 - ((i * 53 + drift) % Math.max(100, PANEL_H - 80));
@@ -2275,8 +2275,8 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     // Dot-gradient field: subtle halftone dots that light up around blobs (alive panels).
-    const cols = 12;
-    const rows = 14;
+    const cols = 8;
+    const rows = 10;
     for (let gy = 0; gy < rows; gy++) {
       for (let gx = 0; gx < cols; gx++) {
         const dx = ((gx + 0.5) / cols) * PANEL_W;
