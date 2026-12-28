@@ -71,6 +71,11 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const settingsStore = Store ? Store.Value("settings", { sidebarShow: true }) : null;
 
+  // Session the panel tab is routed to (PanelProps.sessionId). The board
+  // lookup is locked to this session's board; the global overlay follows
+  // the same snapshot via the shared poll.
+  let panelSessionId = null;
+
   function sidebarShow() {
     try {
       const s = settingsStore ? settingsStore.Get() : null;
@@ -418,7 +423,12 @@ module.exports = plugin.defineWindow((ctx) => {
     // Primary: server RPC to the plugin (Psychoscript has no fetch global).
     try {
       if (Server && typeof Server.RpcAsync === "function") {
-        const res = await Server.RpcAsync("local.opencode-swarm-board", "getSnapshot", {}, {});
+        const res = await Server.RpcAsync(
+          "local.opencode-swarm-board",
+          "getSnapshot",
+          panelSessionId ? { sessionID: panelSessionId } : {},
+          {},
+        );
         if (res && res.ok && res.json && typeof res.json === "object") {
           const out = res.json;
           const snap = out && out.snapshot ? out.snapshot : out;
@@ -3364,12 +3374,17 @@ module.exports = plugin.defineWindow((ctx) => {
     width: 480,
     mobile: { title: "Swarm Board", order: 50, kind: "tab", cached: true },
     enabled: () => sidebarShow(),
-    onFocus: () => {
+    onFocus: (props) => {
+      if (props && props.sessionId) panelSessionId = props.sessionId;
       boostAnimation(5000);
       poll();
     },
     render(view, props) {
       try {
+        if (props && props.sessionId && props.sessionId !== panelSessionId) {
+          panelSessionId = props.sessionId;
+          lastSeq = 0;
+        }
         reducedMotion = !!(view && view.reducedMotion);
         if (props && Number.isFinite(props.width) && props.width > 0) PANEL_W = props.width;
         if (props && Number.isFinite(props.height) && props.height > 0) PANEL_H = props.height;

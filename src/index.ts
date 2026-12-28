@@ -1,3 +1,6 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { z } from "zod";
 import { BoardStore } from "./store.js";
 import { HttpBoardServer } from "./http.js";
@@ -414,8 +417,74 @@ function ensureSharedRuntime(worktreeHint?: string): SharedRuntime {
  * an active board), so an empty location booting later never shadows a
  * populated board DB.
  */
-function pickBestRuntime(): { store: BoardStore; manager: SwarmManager; boardId: string | null } {
+const scannedDbPaths = new Set<string>();
+
+/**
+ * Registers runtimes for every on-disk store under ~/.opencode-swarm-board,
+ * not just stores booted in this process. A board created from a session in
+ * one worktree (home dir, repo dir, …) must be visible to the panel of a
+ * session booted under a different worktree hash.
+ */
+function scanDiskRuntimes(): void {
+  const bases = new Set<string>([path.join(os.homedir(), ".opencode-swarm-board")]);
+  for (const rt of sharedRuntimes) {
+    const p = rt.store.dbPath;
+    if (p && p !== ":memory:") bases.add(path.dirname(path.dirname(p)));
+  }
+  for (const base of bases) {
+    let entries: string[] = [];
+    try {
+      entries = fs.readdirSync(base);
+    } catch {
+      continue;
+    }
+    for (const entry of entries.sort()) {
+      if (!/^[0-9a-f]{16}$/.test(entry)) continue;
+      const dbPath = path.join(base, entry, "board.db");
+      if (scannedDbPaths.has(dbPath)) continue;
+      if (sharedRuntimes.some((r) => r.store.dbPath === dbPath)) {
+        scannedDbPaths.add(dbPath);
+        continue;
+      }
+      if (!fs.existsSync(dbPath)) continue;
+      scannedDbPaths.add(dbPath);
+      try {
+        const store = new BoardStore(dbPath);
+        const manager = new SwarmManager(store, {
+          session: {
+            async create() {
+              throw new Error("session client unavailable in scanned runtime");
+            },
+          },
+        } as SessionClient, base);
+        sharedRuntimes.push({ store, manager });
+      } catch {
+        // skip unreadable store
+      }
+    }
+  }
+}
+
+export function pickBestRuntime(sessionId?: string | null): { store: BoardStore; manager: SwarmManager; boardId: string | null } {
   ensureSharedRuntime();
+  scanDiskRuntimes();
+  if (sessionId) {
+    // Session-locked lookup: coordinator match first, then any member.
+    for (const wantCoordinator of [true, false]) {
+      for (const rt of sharedRuntimes) {
+        try {
+          const resolved = rt.store.resolveBoardForSession(sessionId);
+          if (resolved && (!wantCoordinator || resolved.member.role === "coordinator")) {
+            return { store: rt.store, manager: rt.manager, boardId: resolved.board.id };
+          }
+        } catch {
+          // skip unreadable runtime
+        }
+      }
+    }
+    const fallback = sharedRuntimes[0]!;
+    return { store: fallback.store, manager: fallback.manager, boardId: null };
+  }
   let best: { store: BoardStore; manager: SwarmManager; boardId: string; updatedAt: number; active: boolean } | null =
     null;
   for (const rt of sharedRuntimes) {
@@ -461,10 +530,17 @@ function publishSharedRuntime(store: BoardStore, manager: SwarmManager) {
   sharedManager = manager;
 }
 
+function sessionIdFromRpcInput(input: unknown): string | null {
+  if (!input || typeof input !== "object") return null;
+  const o = input as Record<string, unknown>;
+  const v = o.sessionID ?? o.sessionId ?? o.session_id;
+  return typeof v === "string" && v ? v : null;
+}
+
 const rpcHandlers = {
-  getSnapshot: async (_input: unknown) => {
+  getSnapshot: async (input: unknown) => {
     try {
-      const { store, boardId } = pickBestRuntime();
+      const { store, boardId } = pickBestRuntime(sessionIdFromRpcInput(input));
       if (!boardId) {
         return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
       }
@@ -474,9 +550,9 @@ const rpcHandlers = {
       return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
     }
   },
-  getBoardInfo: async (_input: unknown) => {
+  getBoardInfo: async (input: unknown) => {
     try {
-      const { store, boardId } = pickBestRuntime();
+      const { store, boardId } = pickBestRuntime(sessionIdFromRpcInput(input));
       const latest = boardId ? store.getBoard(boardId) : store.getLatestBoard();
       return {
         url: sharedBoardUrl ?? "",

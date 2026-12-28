@@ -73,6 +73,7 @@ export class SwarmManager {
       this.activeBoardId = resolved.board.id;
       if (title || objective) {
         const updated = this.store.getOrCreateBoard(resolved.board.coordinatorSessionId, title, objective);
+        this.maybePostStartBrief(updated);
         return { board: updated, member: resolved.member };
       }
       return resolved;
@@ -80,7 +81,23 @@ export class SwarmManager {
     const board = this.store.getOrCreateBoard(sessionId, title, objective);
     this.activeBoardId = board.id;
     const member = this.store.getMemberByName(board.id, "coordinator")!;
+    this.maybePostStartBrief(board);
     return { board, member };
+  }
+
+  /** Post a visible `brief` the first time a board starts, so `swarm_start`
+   *  never leaves an apparently-empty board (0 posts) behind. */
+  private maybePostStartBrief(board: Board): void {
+    try {
+      const snap = this.store.getSnapshot(board.id, 1);
+      if (snap && snap.posts.length > 0) return;
+      const body = board.objective
+        ? `Swarm started: ${board.title}. ${board.objective}`
+        : `Swarm board "${board.title}" started. Coordinator ready — spawn workers with swarm_add.`;
+      this.store.createPost({ boardId: board.id, authorName: "coordinator", kind: "brief", body });
+    } catch {
+      // A start-brief is best-effort; never fail ensureBoard because of it.
+    }
   }
 
   async spawnWorker(input: SpawnWorkerInput): Promise<{ member: Member; post: BoardPost }> {

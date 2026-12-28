@@ -245,3 +245,30 @@ test("manager: forwards OpenCode agent name for role and explicit override", asy
     store.close();
   }
 });
+
+test("manager: ensureBoard posts a start brief exactly once", () => {
+  const store = new BoardStore(":memory:");
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: "ses_unused" } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Start Demo", "Ship the thing");
+    let snap = store.getSnapshot(board.id, 10);
+    assert.equal(snap?.posts.length, 1);
+    assert.equal(snap?.posts[0].kind, "brief");
+    assert.match(snap?.posts[0].body ?? "", /Ship the thing/);
+
+    // Re-ensuring with an objective must not spam another brief.
+    mgr.ensureBoard("ses_coord", "Start Demo", "Ship the thing");
+    snap = store.getSnapshot(board.id, 10);
+    assert.equal(snap?.posts.length, 1);
+  } finally {
+    store.close();
+  }
+});
