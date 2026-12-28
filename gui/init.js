@@ -2517,7 +2517,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
     ]);
 
-    const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: AMO.bg }, [
+    const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
       header,
       stats,
       workHub,
