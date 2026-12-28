@@ -1654,6 +1654,78 @@ module.exports = plugin.defineWindow((ctx) => {
     pointer: { x: -9999, y: -9999, at: 0, inside: false },
     bubble: null,
   };
+  let globalContrib = null;
+  let globalBlobs = [];
+  let globalW = 1200;
+  let globalH = 800;
+  let globalLast = 0;
+
+  function buildGlobalOverlayShapes(now) {
+    const snap = info && info.snapshot;
+    const mode = blobModeFromSnapshot(snap);
+    const roster = buildBlobRoster(snap, mode).slice(0, 4);
+    if (!globalBlobs.length || globalBlobs.length !== roster.length) {
+      globalBlobs = roster.map((b, i) => {
+        const pos = [
+          [0.12, 0.22],
+          [0.88, 0.24],
+          [0.28, 0.76],
+          [0.72, 0.73],
+        ][i % 4];
+        return {
+          name: b.name,
+          role: b.role,
+          state: b.state,
+          x: pos[0] * globalW,
+          y: pos[1] * globalH,
+          vx: i % 2 === 0 ? 34 : -34,
+          vy: i % 2 === 0 ? -18 : 18,
+          squeeze: 0,
+          depthScale: 1,
+          hopBoost: 0,
+          elasticWave: 0,
+          bounceOffset: 0,
+          awake: false,
+        };
+      });
+    }
+    const animate = !reducedMotion && !paused;
+    if (globalLast === 0) globalLast = now;
+    let dt = (now - globalLast) / 1000;
+    globalLast = now;
+    if (!animate) dt = 0;
+    if (!isFinite(dt) || dt < 0) dt = 0;
+    if (dt > 0.08) dt = 0.08;
+    const minX = 40;
+    const maxX = Math.max(minX + 20, globalW - 40);
+    const minY = 80;
+    const maxY = Math.max(minY + 20, globalH - 40);
+    globalBlobs.forEach((b, i) => {
+      if (roster[i]) b.state = roster[i].state;
+      if (dt > 0) {
+        const t = now / 1000;
+        const tx = globalW * (0.5 + Math.sin(t * 0.19 + i * 1.7) * 0.36);
+        const ty = globalH * (0.5 + Math.cos(t * 0.16 + i * 1.3) * 0.34);
+        b.vx += (tx - b.x) * 0.85 * dt;
+        b.vy += (ty - b.y) * 0.85 * dt;
+        b.vx *= 1 - Math.min(0.6, dt * 0.9);
+        b.vy *= 1 - Math.min(0.6, dt * 0.9);
+        b.x += b.vx * dt;
+        b.y += b.vy * dt;
+        if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.8; }
+        if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.8; }
+        if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * 0.8; }
+        if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * 0.8; }
+        b.squeeze = Math.sin(t * 1.3 + i) * 0.12;
+        b.bounceOffset = Math.abs(Math.sin(t * 2.1 + i)) * 3.2;
+      }
+    });
+    const shapes = [];
+    const sec = animate ? now / 1000 : 0;
+    globalBlobs.forEach((b, i) => pushBlobShape(shapes, b, i, sec, animate, now));
+    return { shapes: shapes, w: globalW, h: globalH };
+  }
+
 
   function blobAlpha(hex, a) {
     const c = String(hex || "").replace("#", "");
@@ -3009,6 +3081,37 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
+  try {
+    if (typeof ctx.AddSlot === "function") {
+      globalContrib = ctx.AddSlot({
+        id: "swarm-blobs-overlay",
+        at: "window.overlay",
+        order: 5,
+        render(view, props) {
+          try {
+            reducedMotion = !!(view && view.reducedMotion);
+            if (props && Number.isFinite(props.width) && props.width > 0) globalW = props.width;
+            if (props && Number.isFinite(props.height) && props.height > 0) globalH = props.height;
+            const built = buildGlobalOverlayShapes(Date.now());
+            if (typeof ui.canvas !== "function") return null;
+            return ui.canvas({
+              key: "swarm-global-blobs",
+              w: built.w,
+              h: built.h,
+              viewBox: [built.w, built.h],
+              shapes: built.shapes,
+              role: "presentation",
+            });
+          } catch {
+            return null;
+          }
+        },
+      });
+    }
+  } catch {
+    globalContrib = null;
+  }
+
   function renderFallback(view, reason) {
     const native = renderBoard();
     if (!reason) return native;
@@ -3041,6 +3144,7 @@ module.exports = plugin.defineWindow((ctx) => {
     animTick += 1;
     try {
       if (typeof contrib.Refresh === "function") contrib.Refresh();
+      if (globalContrib && typeof globalContrib.Refresh === "function") globalContrib.Refresh();
     } catch {
       // ignore refresh errors
     }

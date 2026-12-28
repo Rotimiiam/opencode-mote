@@ -78,6 +78,7 @@ let snapshot = {
 
 let refreshCount = 0;
 let spec = null;
+let globalSlot = null;
 
 let embedState = { status: "ready", loading: false, url: "http://127.0.0.1:6199/" };
 const EmbedsMock = {
@@ -112,6 +113,10 @@ const ctx = {
         refreshCount += 1;
       },
     };
+  },
+  AddSlot(s) {
+    globalSlot = s;
+    return { Refresh() {} };
   },
   Disposing: { Connect() {} },
 };
@@ -219,6 +224,13 @@ function findRefreshButton(tree) {
   const embedded = walk(embedTree, (n) => n.kind === "embed");
   assert.equal(embedded.length, 1, "Colony-style embedded board view rendered after switching to Web");
   assert.equal(embedded[0].props.embed, "embed-42", "embed id wired");
+
+  assert.ok(globalSlot && globalSlot.at === "window.overlay", "window.overlay slot registered");
+  const globalTree = globalSlot.render({ reducedMotion: false }, { width: 1200, height: 800 });
+  const globalCanvases = walk(globalTree, (n) => n.kind === "canvas");
+  assert.equal(globalCanvases.length, 1, "global overlay canvas rendered");
+  assert.deepEqual(globalCanvases[0].props.viewBox, [1200, 800], "global overlay viewBox matches window size");
+  assert.ok((globalCanvases[0].props.shapes || []).some((sh) => sh.kind === "path" && typeof sh.d === "string" && sh.d.includes("C")), "global overlay draws blobs");
 
   assert.ok(refreshCount >= 2, "contrib.Refresh called after polls");
   console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes.length + "/" + doneShapes.length);
