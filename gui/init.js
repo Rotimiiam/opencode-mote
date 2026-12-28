@@ -631,11 +631,6 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const { renderBoard } = require("./lib/hive.js").createHive(hiveState);
 
-  function blobHome(index) {
-    const f = BLOB_FRACTIONS[index % BLOB_FRACTIONS.length];
-    return [f[0] * globalW, f[1] * globalH];
-  }
-
   let blobPhysics = {
     key: "",
     last: 0,
@@ -646,317 +641,28 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const blobState = { globalW: 1200, globalH: 800, panelW: 480, panelH: 820, reducedMotion: false, paused: false, getPointer: () => blobPhysics.pointer };
   const { buildBlobRoster, blobModeFromSnapshot, blobCounts, buildBlobLayers, pushBlobShape } = require("./lib/blobs.js").createBlobs(blobState);
+  const physicsEnv = {
+    blobPhysics,
+    get globalW() { return globalW; },
+    get globalH() { return globalH; },
+    get panelW() { return PANEL_W; },
+    get panelH() { return PANEL_H; },
+    get reducedMotion() { return reducedMotion; },
+    get paused() { return paused; },
+    get info() { return info; },
+    buildBlobRoster, blobModeFromSnapshot, pushBlobShape,
+    notifyPanelChanged: () => notifyPanelChanged(),
+    boostAnimation: (ms) => boostAnimation(ms),
+  };
+  const { triggerWake, triggerAllBlobs, buildGlobalOverlayShapes, syncAndStepBlobs, handleBlobPointerMove, handleBlobPointerDown } = require("./lib/physics.js").createPhysics(physicsEnv);
   const sections = require("./lib/render.js").createRenderSections({
     panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged,
     triggerWake: (i) => triggerWake(i),
   });
 
-  function pickQuote(role) {
-    const list = BLOB_QUOTES[String(role || "").toLowerCase()] || BLOB_QUOTES.worker;
-    return list[Math.floor(Math.random() * list.length)] || "Hi!";
-  }
-
-  function triggerWake(index) {
-    boostAnimation();
-    const e = blobPhysics.entities[index];
-    if (!e) return;
-    const now = Date.now();
-    const role = blobPhysics.roles[index] || "worker";
-    e.vx += (e.x < globalW / 2 ? 1 : -1) * (80 + Math.random() * 50);
-    e.vy -= 160 + Math.random() * 80;
-    e.hopBoost = 1.85;
-    e.elasticBounce = 1.0;
-    e.elasticPhase = 0;
-    e.depthState = "FRONT";
-    e.stateStartTime = now;
-    e.stateDuration = 3200 + Math.random() * 1400;
-    e.awakeUntil = now + 2600;
-    blobPhysics.bubble = { role, text: pickQuote(role), until: now + 2000, index };
-  }
-
-  function triggerAllBlobs() {
-    boostAnimation(7000);
-    const now = Date.now();
-    blobPhysics.entities.forEach((e) => {
-      e.vx += (Math.random() - 0.5) * 240;
-      e.vy -= 150 + Math.random() * 90;
-      e.hopBoost = 1.85;
-      e.elasticBounce = 1.0;
-      e.elasticPhase = 0;
-      e.depthState = "FRONT";
-      e.stateStartTime = now;
-      e.stateDuration = 3600;
-      e.awakeUntil = now + 3200;
-    });
-    blobPhysics.bubble = { role: "orchestrator", text: "Crew awake!", until: now + 2000 };
-  }
-
   let globalContrib = null;
   let globalW = 1200;
   let globalH = 800;
-
-  function buildGlobalOverlayShapes(now) {
-    const snap = info && info.snapshot;
-    const mode = blobModeFromSnapshot(snap, now);
-    const roster = buildBlobRoster(snap, mode, now);
-    syncAndStepBlobs(roster, now);
-    const sidebarLeft = Math.max(0, globalW - PANEL_W);
-    const shapes = [];
-    const animate = !reducedMotion && !paused;
-    const sec = animate ? now / 1000 : 0;
-    const pointerActive = blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1600;
-    const hitPoints = [];
-    roster.forEach((b, idx) => {
-      b.reading = false;
-      if (pointerActive) {
-        const d = Math.hypot(b.x - blobPhysics.pointer.x, b.y - blobPhysics.pointer.y);
-        if (d < 90) {
-          b.reading = true;
-          b.awake = true;
-          b.vx *= 0.55;
-          b.vy *= 0.55;
-        }
-      }
-      // Sidebar-local copies are drawn by the Mote panel; global overlay draws the rest.
-      if (b.x < sidebarLeft + 18) {
-        pushBlobShape({ shapes, blob: b, idx, sec, animate, now });
-        hitPoints.push({ x: b.x, y: b.y, idx });
-      }
-    });
-    return { shapes: shapes, w: globalW, h: globalH, hitPoints };
-  }
-
-  function syncAndStepBlobs(roster, now) {
-    const key = roster.map((b) => b.name + ":" + b.role).join("|");
-    if (blobPhysics.key !== key) {
-      blobPhysics.key = key;
-      blobPhysics.last = now;
-      blobPhysics.bubble = null;
-      blobPhysics.roles = roster.map((b) => b.role);
-      blobPhysics.entities = roster.map((b, i) => {
-        const pos = blobHome(i);
-        return {
-          name: b.name,
-          x: pos[0],
-          y: pos[1],
-          vx: 0,
-          vy: 0,
-          edge: i % 2 === 0 ? "left" : "right",
-          slotIdx: i,
-          phase: i * 1.37,
-          wanderPhase: i * 1.6,
-          depthState: "BEHIND",
-          stateStartTime: now,
-          stateDuration: 1400 + i * 420,
-          squeeze: 0.25,
-          depthScale: 0.9,
-          hopBoost: 0,
-          elasticBounce: 0,
-          elasticPhase: 0,
-          bounce: 0,
-          awakeUntil: 0,
-          isStuck: false,
-        };
-      });
-    }
-    blobPhysics.roles = roster.map((b) => b.role);
-    if (blobPhysics.bubble && now > blobPhysics.bubble.until) blobPhysics.bubble = null;
-
-    const animate = !reducedMotion && !paused;
-    if (blobPhysics.last === 0) blobPhysics.last = now;
-    let dt = (now - blobPhysics.last) / 1000;
-    blobPhysics.last = now;
-    if (!animate) dt = 0;
-    if (!isFinite(dt) || dt < 0) dt = 0;
-    if (dt > 0.08) dt = 0.08;
-
-    const pointerActive =
-      blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1800;
-
-    const minX = 24;
-    const maxX = Math.max(minX + 40, globalW - 24);
-    const minY = 58;
-    const maxY = Math.max(minY + 40, globalH - 42);
-
-    blobPhysics.entities.forEach((e, i) => {
-      const blob = roster[i];
-      const isWorking = blob && (blob.state === "working" || blob.state === "done");
-      const sleepingBlob = !isWorking && now >= e.awakeUntil;
-      if (sleepingBlob && blob) {
-        e.vx = 0;
-        e.vy = 0;
-        e.squeeze = animate ? e.squeeze + (0.22 - e.squeeze) * 0.2 : 0.22;
-        e.bounceOffset = 0;
-        blob.x = e.x;
-        blob.y = e.y;
-        blob.squeeze = e.squeeze;
-        blob.depthScale = e.depthScale;
-        blob.hopBoost = 0;
-        blob.elasticWave = 0;
-        blob.bounceOffset = 0;
-        blob.behind = e.depthState === "BEHIND" || e.depthState === "ENTERING";
-        blob.awake = false;
-        blob.depthState = e.depthState;
-        return;
-      }
-      const resting = Math.sin(e.wanderPhase * 0.16 + i * 2.1) > 0.62;
-      const chatRight = Math.max(180, globalW - PANEL_W - 36);
-      const roamX = globalW * (0.5 + Math.sin(e.wanderPhase * 0.22 + i * 1.3) * 0.43);
-      const restX = chatRight * (0.45 + 0.18 * Math.sin(i * 1.9));
-      const baseEdgeX = Math.max(minX + 16, Math.min(maxX - 16, resting ? restX : roamX));
-      const baseY = resting
-        ? Math.max(minY + 12, globalH - 150 - (i % 3) * 22)
-        : globalH * (0.52 + Math.cos(e.wanderPhase * 0.19 + i * 1.7) * 0.31);
-      const targetY = Math.max(minY + 12, Math.min(maxY - 12, baseY + Math.cos(e.wanderPhase * 0.7) * 35));
-      const inwardDir = 0;
-      const elapsed = now - e.stateStartTime;
-
-      e.phase += dt * (isWorking ? 4.0 : 2.2);
-      e.wanderPhase += dt * (isWorking ? 0.95 : 0.68);
-
-      let targetX = e.x;
-      let targetSqueeze = 0;
-      let targetDepthScale = 1.0;
-
-      if (e.depthState === "BEHIND") {
-        targetX = baseEdgeX + inwardDir * (8 + Math.sin(e.wanderPhase) * 14);
-        targetSqueeze = 0.25;
-        targetDepthScale = 0.9;
-        if (realElapsed(elapsed) >= e.stateDuration) {
-          e.depthState = "EMERGING";
-          e.stateStartTime = now;
-          e.stateDuration = 650;
-        }
-      } else if (e.depthState === "EMERGING") {
-        const p = Math.min(1, elapsed / e.stateDuration);
-        targetX = baseEdgeX + inwardDir * (35 + p * 35);
-        if (p < 0.5) {
-          targetSqueeze = 1.15;
-          targetDepthScale = 0.94;
-        } else {
-          targetSqueeze = -0.35 * Math.sin(((p - 0.5) / 0.5) * Math.PI);
-          targetDepthScale = 1.0;
-          if (e.hopBoost < 0.3) e.hopBoost = 1.1;
-        }
-        if (p >= 1) {
-          e.depthState = "FRONT";
-          e.stateStartTime = now;
-          e.stateDuration = 2400 + Math.random() * 1800;
-        }
-      } else if (e.depthState === "FRONT") {
-        const sweep = 48 + Math.sin(e.wanderPhase) * (isWorking ? 44 : 30);
-        targetX = baseEdgeX + inwardDir * sweep;
-        targetSqueeze = 0;
-        targetDepthScale = 1.0;
-        if (elapsed >= e.stateDuration) {
-          e.depthState = "ENTERING";
-          e.stateStartTime = now;
-          e.stateDuration = 650;
-        }
-      } else {
-        const p = Math.min(1, elapsed / e.stateDuration);
-        targetX = baseEdgeX + inwardDir * (30 - p * 22);
-        if (p < 0.5) {
-          targetSqueeze = 1.15;
-          targetDepthScale = 0.95;
-        } else {
-          targetSqueeze = 0.55 - 0.2 * Math.sin(((p - 0.5) / 0.5) * Math.PI);
-          targetDepthScale = 0.9;
-        }
-        if (p >= 1) {
-          e.depthState = "BEHIND";
-          e.stateStartTime = now;
-          e.stateDuration = 2200 + Math.random() * 1400;
-        }
-      }
-
-      if (dt > 0) {
-        const stiffness = isWorking ? 7.5 : 5.5;
-        e.vx += (targetX - e.x) * stiffness * dt;
-        e.vy += (targetY - e.y) * stiffness * dt;
-        if (pointerActive) {
-          const dx = e.x - blobPhysics.pointer.x;
-          const dy = e.y - blobPhysics.pointer.y;
-          const dist = Math.hypot(dx, dy);
-          if (dist > 1 && dist < 95) {
-            const push = (95 - dist) / 95;
-            e.vx += (dx / dist) * push * 700 * dt;
-            e.vy += (dy / dist) * push * 700 * dt;
-          }
-        }
-        const damp = 1 - Math.min(0.85, dt * 2.6);
-        e.vx *= damp;
-        e.vy *= damp;
-        e.x += e.vx * dt;
-        e.y += e.vy * dt;
-        if (e.x < minX) { e.x = minX; e.vx = Math.abs(e.vx) * 0.8; }
-        if (e.x > maxX) { e.x = maxX; e.vx = -Math.abs(e.vx) * 0.8; }
-        if (e.y < minY) { e.y = minY; e.vy = Math.abs(e.vy) * 0.8; }
-        if (e.y > maxY) { e.y = maxY; e.vy = -Math.abs(e.vy) * 0.8; }
-        e.squeeze += (targetSqueeze - e.squeeze) * Math.min(1, dt * 10);
-        e.depthScale += (targetDepthScale - e.depthScale) * Math.min(1, dt * 8);
-        e.hopBoost *= Math.max(0, 1 - dt * 3.0);
-        e.elasticBounce *= Math.max(0, 1 - dt * 2.5);
-        e.elasticPhase += dt * 22;
-        e.bounce *= Math.max(0, 1 - dt * 2.5);
-      }
-
-      let behind = false;
-      if (e.depthState === "BEHIND") behind = true;
-      else if (e.depthState === "EMERGING") {
-        const p = Math.min(1, elapsed / e.stateDuration);
-        behind = p < 0.5;
-      } else if (e.depthState === "ENTERING") {
-        const p = Math.min(1, elapsed / e.stateDuration);
-        behind = p >= 0.5;
-      }
-      e.behind = behind;
-
-      if (blob) {
-        blob.x = e.x;
-        blob.y = e.y;
-        blob.squeeze = e.squeeze;
-        blob.depthScale = e.depthScale;
-        blob.hopBoost = e.hopBoost;
-        blob.elasticWave = e.elasticBounce > 0.01 ? Math.sin(e.elasticPhase) * e.elasticBounce : 0;
-        blob.bounceOffset = Math.abs(Math.sin(e.phase)) * (isWorking ? 6 : 2.2) + e.hopBoost * 28;
-        blob.behind = behind;
-        blob.awake = now < e.awakeUntil;
-        blob.depthState = e.depthState;
-      }
-    });
-  }
-
-  function realElapsed(v) {
-    return Number.isFinite(v) ? v : 0;
-  }
-
-  function handleBlobPointerMove(ev) {
-    if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
-    blobPhysics.pointer.x = ev.nx * PANEL_W;
-    blobPhysics.pointer.y = ev.ny * PANEL_H;
-    blobPhysics.pointer.at = Date.now();
-    blobPhysics.pointer.inside = ev.inside !== false;
-  }
-
-  function handleBlobPointerDown(ev) {
-    if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
-    const px = ev.nx * PANEL_W;
-    const py = ev.ny * PANEL_H;
-    let best = -1;
-    let bestDist = 62;
-    blobPhysics.entities.forEach((e, i) => {
-      const d = Math.hypot(e.x - px, e.y - py);
-      if (d < bestDist) {
-        bestDist = d;
-        best = i;
-      }
-    });
-    if (best >= 0) {
-      triggerWake(best);
-      notifyPanelChanged();
-    }
-  }
 
   function pyFix(v) {
     return Number.isFinite(v) ? v : 0;
