@@ -8,8 +8,8 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const BOOST_ANIM_MS = 33;
-const BOOST_DURATION_MS = 12000;
+const BOOST_ANIM_MS = 66;
+const BOOST_DURATION_MS = 5000;
 const ACTIVE_ANIM_MS = 160;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
@@ -1792,7 +1792,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function triggerAllBlobs() {
-    boostAnimation(16000);
+    boostAnimation(7000);
     const now = Date.now();
     blobPhysics.entities.forEach((e) => {
       e.vx += (Math.random() - 0.5) * 240;
