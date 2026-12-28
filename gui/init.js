@@ -66,6 +66,14 @@ module.exports = plugin.defineWindow((ctx) => {
   } catch {
     Tabs = null;
   }
+  let Shaders = null;
+  try {
+    Shaders = ctx.GetService("Shaders");
+  } catch {
+    Shaders = null;
+  }
+  let liquidShaderId = null;
+  let liquidShaderTried = false;
 
   const settingsStore = Store ? Store.Value("settings", { sidebarShow: true }) : null;
 
@@ -2402,8 +2410,34 @@ module.exports = plugin.defineWindow((ctx) => {
     };
   }
 
+  function ensureLiquidShader() {
+    if (liquidShaderTried || !Shaders || typeof Shaders.Load !== "function") return;
+    liquidShaderTried = true;
+    try {
+      liquidShaderId = Shaders.Load("liquid-metal.wgsl", "fs_main");
+    } catch {
+      liquidShaderId = null;
+    }
+  }
+
+  function liquidWrap(key, node) {
+    if (!liquidShaderId || typeof ui.shader !== "function") return node;
+    return ui.shader(
+      {
+        key: key + "-liquid",
+        w: "full",
+        shader: liquidShaderId,
+        uniforms: [1.0],
+        clock: true,
+        pending: "unshaded",
+      },
+      [node],
+    );
+  }
+
   function renderBlobsPanel() {
     const now = Date.now();
+    ensureLiquidShader();
     if (!info) {
       return ui.col({ key: "sb-amo-root", w: "full", grow: 1, minH: 0, fill: AMO.bg, pad: 14, gap: 10 }, [
         ui.row({ key: "sb-amo-loading", gap: 8, align: "center" }, [
@@ -2765,11 +2799,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
       header,
       stats,
-      workHub,
-      objective,
-      membersCard,
-      tasksCard,
-      postsCard,
+      liquidWrap("sb-warp-workhub", workHub),
+      liquidWrap("sb-warp-objective", objective),
+      liquidWrap("sb-warp-members", membersCard),
+      liquidWrap("sb-warp-tasks", tasksCard),
+      liquidWrap("sb-warp-posts", postsCard),
       footerActions,
     ]);
 
