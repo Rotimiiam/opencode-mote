@@ -3384,6 +3384,8 @@ module.exports = plugin.defineWindow((ctx) => {
         if (props && props.sessionId && props.sessionId !== panelSessionId) {
           panelSessionId = props.sessionId;
           lastSeq = 0;
+          info = null;
+          setTimeout(() => { if (!disposed) poll(); }, 0);
         }
         reducedMotion = !!(view && view.reducedMotion);
         if (props && Number.isFinite(props.width) && props.width > 0) PANEL_W = props.width;
