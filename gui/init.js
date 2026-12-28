@@ -2362,8 +2362,108 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
+  function loserHorizontalEdge(xStart, xEnd, y, contactX, bend, radius) {
+    if (Math.abs(bend) < 0.12) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    const minX = Math.min(xStart, xEnd);
+    const maxX = Math.max(xStart, xEnd);
+    const half = Math.min(radius, (maxX - minX - 2) / 2);
+    if (half <= 1) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    const cx = Math.max(minX + half, Math.min(maxX - half, contactX));
+    const k = half * 0.48;
+    const peakY = y + bend;
+    const p0 = cx - half;
+    const p2 = cx + half;
+    return "L " + p0.toFixed(2) + " " + y.toFixed(2) +
+      " C " + (p0 + k).toFixed(2) + " " + y.toFixed(2) + ", " + (cx - k).toFixed(2) + " " + peakY.toFixed(2) + ", " + cx.toFixed(2) + " " + peakY.toFixed(2) +
+      " C " + (cx + k).toFixed(2) + " " + peakY.toFixed(2) + ", " + (p2 - k).toFixed(2) + " " + y.toFixed(2) + ", " + p2.toFixed(2) + " " + y.toFixed(2) +
+      " L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+  }
+
+  function loserVerticalEdge(yStart, yEnd, x, contactY, bend, radius) {
+    if (Math.abs(bend) < 0.12) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    const minY = Math.min(yStart, yEnd);
+    const maxY = Math.max(yStart, yEnd);
+    const half = Math.min(radius, (maxY - minY - 2) / 2);
+    if (half <= 1) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    const cy = Math.max(minY + half, Math.min(maxY - half, contactY));
+    const k = half * 0.48;
+    const peakX = x + bend;
+    const p0 = cy - half;
+    const p2 = cy + half;
+    return "L " + x.toFixed(2) + " " + p0.toFixed(2) +
+      " C " + x.toFixed(2) + " " + (p0 + k).toFixed(2) + ", " + peakX.toFixed(2) + " " + (cy - k).toFixed(2) + ", " + peakX.toFixed(2) + " " + cy.toFixed(2) +
+      " C " + peakX.toFixed(2) + " " + (cy + k).toFixed(2) + ", " + x.toFixed(2) + " " + (p2 - k).toFixed(2) + ", " + x.toFixed(2) + " " + p2.toFixed(2) +
+      " L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+  }
+
+  function bentPanelPath(b) {
+    const w = 100;
+    const h = 100;
+    const r = 1.6;
+    const top = b ? b.top : 0;
+    const right = b ? b.right : 0;
+    const bottom = b ? b.bottom : 0;
+    const left = b ? b.left : 0;
+    const topEdge = loserHorizontalEdge(r, w - r, 0, w * (b ? b.topPos : 0.5), top, 16);
+    const rightEdge = loserVerticalEdge(r, h - r, w, h * (b ? b.rightPos : 0.5), right, 16);
+    const bottomEdge = loserHorizontalEdge(w - r, r, h, w * (b ? b.bottomPos : 0.5), bottom, 16);
+    const leftEdge = loserVerticalEdge(h - r, r, 0, h * (b ? b.leftPos : 0.5), left, 16);
+    return "M " + r + " 0 " + topEdge +
+      " Q " + w + " 0, " + w + " " + r + " " + rightEdge +
+      " Q " + w + " " + h + ", " + (w - r) + " " + h + " " + bottomEdge +
+      " Q 0 " + h + ", 0 " + (h - r) + " " + leftEdge +
+      " Q 0 0, " + r + " 0 Z";
+  }
+
+  function bentPanelShapes(b, stroke, gradient) {
+    const path = bentPanelPath(b);
+    const shapes = [];
+    const g = gradient && gradient.length >= 2 ? gradient : [AMO.steelA, AMO.steelB];
+    shapes.push({
+      kind: "path",
+      d: path,
+      gradient: {
+        kind: "linear",
+        from: [0, 0],
+        to: [0, 100],
+        stops: [
+          { offset: 0, color: g[0] },
+          { offset: 1, color: g[1] },
+        ],
+      },
+      stroke: stroke || AMO.line,
+      strokeWidth: 0.42,
+      join: "round",
+    });
+    return shapes;
+  }
+
   function amoCard(key, children, extra) {
     const e = extra || {};
+    if (e.bends) {
+      const bends = e.bends;
+      const bg = ui.canvas({
+        key: key + "-bent-bg",
+        w: "full",
+        h: "full",
+        pin: { left: 0, top: 0, right: 0, bottom: 0 },
+        viewBox: [100, 100],
+        shapes: bentPanelShapes(bends, e.border || AMO.line, e.gradient),
+        role: "presentation",
+      });
+      return ui.box(
+        {
+          key,
+          w: "full",
+          pad: e.pad != null ? e.pad : 8,
+          gap: e.gap != null ? e.gap : 6,
+          offset: e.offset,
+          scale: e.scale,
+          rotate: e.rotate,
+        },
+        [bg, ui.col({ key: key + "-inner", w: "full", gap: e.gap != null ? e.gap : 6 }, children)],
+      );
+    }
     const props = {
       key,
       gap: 6,
@@ -2437,62 +2537,108 @@ module.exports = plugin.defineWindow((ctx) => {
     return "#" + out.join("").toUpperCase();
   }
 
-  function panelGlow(y0, y1, roster, mode) {
+  const panelBendState = {};
+
+  function panelGlow(key, y0, y1, roster, mode) {
     const f = PANEL_H / 820;
-    const ry0 = y0 * f;
-    const ry1 = y1 * f;
+    const xL = 10;
+    const xR = Math.max(xL + 20, PANEL_W - 10);
+    const yT = y0 * f;
+    const yB = y1 * f;
     let best = 0;
     let color = AMO.line;
     let ox = 0;
     let oy = 0;
     let rot = 0;
-    let leftBow = 4;
-    let rightBow = 4;
+    let tTop = 0, tRight = 0, tBottom = 0, tLeft = 0;
+    let tTopPos = 0.5, tRightPos = 0.5, tBottomPos = 0.5, tLeftPos = 0.5;
+
     roster.forEach((b) => {
       if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
-      const yy = b.y;
-      const yDist = yy < ry0 ? ry0 - yy : yy > ry1 ? yy - ry1 : 0;
-      const xDist = b.x < 0 ? -b.x : b.x > PANEL_W ? b.x - PANEL_W : 0;
-      const d = Math.hypot(xDist, yDist);
-      if (d < 56) {
-        const stuckBoost = String(b.state) === "error" ? 1.25 : 0.9;
-        const prox = Math.max(0, 1 - d / 56) * stuckBoost;
+      const xOut = b.x < xL ? xL - b.x : b.x > xR ? b.x - xR : 0;
+      const yOut = b.y < yT ? yT - b.y : b.y > yB ? b.y - yB : 0;
+      const dRect = Math.hypot(xOut, yOut);
+      const dTop = Math.abs(b.y - yT) + xOut * 0.4;
+      const dBottom = Math.abs(b.y - yB) + xOut * 0.4;
+      const dLeft = Math.abs(b.x - xL) + yOut * 0.4;
+      const dRight = Math.abs(b.x - xR) + yOut * 0.4;
+      const minD = Math.min(dRect, dTop, dBottom, dLeft, dRight);
+      if (minD < 70) {
+        const stuckBoost = String(b.state) === "error" ? 1.25 : 0.95;
+        const prox = Math.max(0, 1 - minD / 70) * stuckBoost;
         if (prox > best) {
           best = prox;
           const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
           color = st.base;
-          const cyMid = (ry0 + ry1) / 2;
-          const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (ry1 - ry0) / 2)));
+          const cyMid = (yT + yB) / 2;
+          const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (yB - yT) / 2)));
           const nx = b.x < PANEL_W / 2 ? -1 : 1;
-          ox = -nx * 10 * prox;
-          oy = -ny * 7 * prox;
-          rot = nx * 2.0 * prox;
-          const bow = 28 * Math.min(1, prox);
-          if (b.x < PANEL_W / 2) {
-            leftBow = 4 + bow;
-            rightBow = 4;
-          } else {
-            rightBow = 4 + bow;
-            leftBow = 4;
+          ox = -nx * 8 * prox;
+          oy = -ny * 5 * prox;
+          rot = nx * 1.4 * prox;
+          const relX = Math.max(0.12, Math.min(0.88, (b.x - xL) / Math.max(1, xR - xL)));
+          const relY = Math.max(0.12, Math.min(0.88, (b.y - yT) / Math.max(1, yB - yT)));
+          tTop = 0; tRight = 0; tBottom = 0; tLeft = 0;
+          if (minD === dTop) {
+            tTop = (b.y < yT ? 1 : -0.85) * 10 * prox;
+            tTopPos = relX;
+          } else if (minD === dBottom) {
+            tBottom = (b.y > yB ? -1 : 0.85) * 10 * prox;
+            tBottomPos = relX;
+          } else if (minD === dLeft) {
+            tLeft = (b.x < xL ? 1 : -0.85) * 7 * prox;
+            tLeftPos = relY;
+          } else if (minD === dRight) {
+            tRight = (b.x > xR ? -1 : 0.85) * 7 * prox;
+            tRightPos = relY;
           }
         }
       }
     });
+
+    let ps = panelBendState[key];
+    const now = Date.now();
+    if (!ps) {
+      ps = { top: 0, topVel: 0, topPos: 0.5, right: 0, rightVel: 0, rightPos: 0.5, bottom: 0, bottomVel: 0, bottomPos: 0.5, left: 0, leftVel: 0, leftPos: 0.5, last: now };
+      panelBendState[key] = ps;
+    }
+    const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
+    ps.last = now;
+    const stiff = Math.min(0.5, 0.22 * dt);
+    const damp = Math.pow(0.72, dt);
+    ps.topVel = (ps.topVel + (tTop - ps.top) * stiff) * damp;
+    ps.top += ps.topVel;
+    ps.rightVel = (ps.rightVel + (tRight - ps.right) * stiff) * damp;
+    ps.right += ps.rightVel;
+    ps.bottomVel = (ps.bottomVel + (tBottom - ps.bottom) * stiff) * damp;
+    ps.bottom += ps.bottomVel;
+    ps.leftVel = (ps.leftVel + (tLeft - ps.left) * stiff) * damp;
+    ps.left += ps.leftVel;
+    ps.topPos += (tTopPos - ps.topPos) * Math.min(0.6, 0.22 * dt);
+    ps.rightPos += (tRightPos - ps.rightPos) * Math.min(0.6, 0.22 * dt);
+    ps.bottomPos += (tBottomPos - ps.bottomPos) * Math.min(0.6, 0.22 * dt);
+    ps.leftPos += (tLeftPos - ps.leftPos) * Math.min(0.6, 0.22 * dt);
+
     const active = best > 0.03;
     return {
       border: active ? blobAlpha(color, 0.45 + best * 0.5) : undefined,
-      outline: active ? blobAlpha(color, 0.35) : undefined,
-      outlineWidth: active ? 1.5 : undefined,
       gradient: active
         ? [mixHex(AMO.steelA, color, 0.22 * best), mixHex(AMO.steelB, color, 0.08 * best)]
         : undefined,
       fill: AMO.card,
       offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: active ? 1 + 0.055 * best : 1,
+      scale: active ? 1 + 0.035 * best : 1,
       rotate: active ? Number(rot.toFixed(2)) : 0,
-      corners: active
-        ? [Number(leftBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(leftBow.toFixed(1))]
-        : undefined,
+      bends: {
+        top: Number(ps.top.toFixed(2)),
+        right: Number(ps.right.toFixed(2)),
+        bottom: Number(ps.bottom.toFixed(2)),
+        left: Number(ps.left.toFixed(2)),
+        topPos: ps.topPos,
+        rightPos: ps.rightPos,
+        bottomPos: ps.bottomPos,
+        leftPos: ps.leftPos,
+      },
       prox: best,
     };
   }
@@ -2651,7 +2797,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
-    const workGlow = panelGlow(90, 245, panelRoster, mode);
+    const workGlow = panelGlow("workhub", 90, 245, panelRoster, mode);
     const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
       border: mode === "error" ? blobAlpha(AMO.red, 0.45) : workGlow.border || AMO.line,
       fill: AMO.card,
@@ -2660,8 +2806,7 @@ module.exports = plugin.defineWindow((ctx) => {
       rotate: workGlow.rotate,
       corners: workGlow.corners,
       gradient: workGlow.gradient,
-      outline: workGlow.outline,
-      outlineWidth: workGlow.outlineWidth,
+      bends: workGlow.bends,
       gap: 5,
       pad: 7,
     });
@@ -2682,7 +2827,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
           : null;
 
-    const objGlow = panelGlow(250, 315, panelRoster, mode);
+    const objGlow = panelGlow("objective", 250, 315, panelRoster, mode);
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -2700,8 +2845,7 @@ module.exports = plugin.defineWindow((ctx) => {
         rotate: objGlow.rotate,
         corners: objGlow.corners,
         gradient: objGlow.gradient,
-        outline: objGlow.outline,
-        outlineWidth: objGlow.outlineWidth,
+        bends: objGlow.bends,
         gap: 4,
       },
     );
@@ -2752,7 +2896,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips),
     ])];
 
-    const memGlow = panelGlow(320, 435, panelRoster, mode);
+    const memGlow = panelGlow("members", 320, 435, panelRoster, mode);
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("MEMBERS", { key: "sb-amo-members-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
@@ -2763,7 +2907,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }, { px: 4, py: 1 }),
       ]),
       ...membersBody,
-    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, corners: memGlow.corners, gradient: memGlow.gradient, outline: memGlow.outline, outlineWidth: memGlow.outlineWidth, pad: 8, gap: 5 });
+    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, gradient: memGlow.gradient, bends: memGlow.bends, pad: 8, gap: 5 });
 
     // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
@@ -2808,7 +2952,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
         ])];
 
-    const taskGlow = panelGlow(440, 530, panelRoster, mode);
+    const taskGlow = panelGlow("tasks", 440, 530, panelRoster, mode);
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
@@ -2827,7 +2971,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : []),
         ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, corners: taskGlow.corners, gradient: taskGlow.gradient, outline: taskGlow.outline, outlineWidth: taskGlow.outlineWidth, gap: 5, pad: 8 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, gradient: taskGlow.gradient, bends: taskGlow.bends, gap: 5, pad: 8 },
     );
 
     // Recent posts (last 3).
@@ -2847,7 +2991,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ]);
     });
 
-    const postGlow = panelGlow(535, 670, panelRoster, mode);
+    const postGlow = panelGlow("posts", 535, 670, panelRoster, mode);
     const postsCard = amoCard(
       "sb-amo-posts",
       [
@@ -2859,7 +3003,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
         ])]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, corners: postGlow.corners, gradient: postGlow.gradient, outline: postGlow.outline, outlineWidth: postGlow.outlineWidth, gap: 5, pad: 8 },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, gradient: postGlow.gradient, bends: postGlow.bends, gap: 5, pad: 8 },
     );
 
     const resetRefresh = () => {
