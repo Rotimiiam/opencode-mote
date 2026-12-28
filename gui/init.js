@@ -1737,15 +1737,20 @@ module.exports = plugin.defineWindow((ctx) => {
     let stretch = 0;
     if (animate) {
       if (blob.state === "working" || blob.state === "done") {
-        dy = Math.sin(sec * 3 + idx * 1.4) * 4;
-        stretch = Math.sin(sec * 6 + idx) * 0.06;
+        dx = Math.sin(sec * 2.1 + idx * 1.1) * 2;
+        dy = Math.sin(sec * 3.2 + idx * 1.4) * 7;
+        stretch = Math.sin(sec * 6.4 + idx) * 0.12;
       } else if (blob.state === "waiting") {
-        dy = Math.sin(sec * 2 + idx) * 3;
+        dx = Math.sin(sec * 1.6 + idx) * 1.6;
+        dy = Math.sin(sec * 2.3 + idx) * 5;
+        stretch = Math.sin(sec * 4.6 + idx) * 0.06;
       } else if (blob.state === "hibernating" || blob.state === "idle") {
-        dy = Math.sin(sec * 1.2 + idx) * 2;
-        stretch = Math.sin(sec * 1.2 + idx) * 0.025;
+        dx = Math.sin(sec * 1.4 + idx) * 1.4;
+        dy = Math.sin(sec * 1.9 + idx) * 4;
+        stretch = Math.sin(sec * 1.9 + idx) * 0.06;
       } else if (blob.state === "error") {
-        dx = Math.sin(sec * 24 + idx) * 2.2;
+        dx = Math.sin(sec * 26 + idx) * 4;
+        dy = Math.sin(sec * 7 + idx) * 2;
       }
     }
 
@@ -1808,11 +1813,11 @@ module.exports = plugin.defineWindow((ctx) => {
 
     // Sleepy Zs.
     if (blob.state === "hibernating" || blob.state === "idle") {
-      for (let k = 0; k < 3; k++) {
-        const phase = animate ? ((sec * 11 + k * 9 + idx * 4) % 30) / 30 : k / 3;
-        const zx = cx + (18 + phase * 13) * scale;
-        const zy = cy - (20 + phase * 22) * scale;
-        pushZglyph(shapes, zx, zy, (8 - phase * 2.5) * scale, blobAlpha(st.hi, 0.8 - phase * 0.55));
+      for (let k = 0; k < 4; k++) {
+        const phase = animate ? ((sec * 16 + k * 8 + idx * 4) % 32) / 32 : k / 4;
+        const zx = cx + (18 + phase * 16) * scale;
+        const zy = cy - (20 + phase * 30) * scale;
+        pushZglyph(shapes, zx, zy, (9.5 - phase * 3.2) * scale, blobAlpha(st.hi, 0.9 - phase * 0.6));
       }
     }
 
@@ -1944,6 +1949,16 @@ module.exports = plugin.defineWindow((ctx) => {
       dash: [5, 5],
       dashOffset: animate ? -((sec * 8) % 10) : 0,
     });
+
+    // Drifting pollen motes keep the canvas alive in every state.
+    for (let i = 0; i < 12; i++) {
+      const bx = 20 + ((i * 97) % (BLOB_VIEW_W - 40));
+      const drift = animate ? (sec * (7 + (i % 4) * 2.2)) % 200 : (i * 23) % 120;
+      const by = 200 - ((i * 37 + drift) % 200);
+      const px = bx + (animate ? Math.sin(sec * 0.9 + i * 1.7) * 14 : 0);
+      const a = animate ? 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(sec * 2.4 + i * 2.1)) : 0.3;
+      shapes.push({ kind: "circle", center: [Number(px.toFixed(1)), Number(by.toFixed(1))], radius: i % 3 === 0 ? 2.0 : 1.3, fill: blobAlpha(cfg.color, a) });
+    }
 
     roster.forEach((blob, idx) => pushBlobShape(shapes, blob, idx, sec, animate));
     return shapes;
