@@ -54,19 +54,27 @@ function fadeColor(color, k) {
   return color;
 }
 
+function fadeShapeGradient(sh, k) {
+  if (!sh.gradient) return;
+  if (!Array.isArray(sh.gradient.stops)) return;
+  sh.gradient = {
+    ...sh.gradient,
+    stops: sh.gradient.stops.map((st) => ({ ...st, color: fadeColor(st.color, k) })),
+  };
+}
+
+function fadeShapeColors(sh, k) {
+  ["fill", "stroke", "color"].forEach((field) => {
+    if (sh[field]) sh[field] = fadeColor(sh[field], k);
+  });
+  fadeShapeGradient(sh, k);
+}
+
 function applyFadeToShapes(shapes, from, k) {
   for (let i = from; i < shapes.length; i++) {
     const sh = shapes[i];
     if (!sh || typeof sh !== "object") continue;
-    if (sh.fill) sh.fill = fadeColor(sh.fill, k);
-    if (sh.stroke) sh.stroke = fadeColor(sh.stroke, k);
-    if (sh.color) sh.color = fadeColor(sh.color, k);
-    if (sh.gradient && Array.isArray(sh.gradient.stops)) {
-      sh.gradient = {
-        ...sh.gradient,
-        stops: sh.gradient.stops.map((st) => ({ ...st, color: fadeColor(st.color, k) })),
-      };
-    }
+    fadeShapeColors(sh, k);
   }
 }
 
@@ -82,11 +90,14 @@ function lerpKeys(keys, p) {
   return keys[keys.length - 1].slice(1);
 }
 
+function hexSix(value) {
+  const clean = String(value || "#000000").replace("#", "");
+  return clean.length >= 6 ? clean.slice(0, 6) : "000000";
+}
+
 function mixHex(a, b, t) {
-  const ca = String(a || "#000000").replace("#", "");
-  const cb = String(b || "#000000").replace("#", "");
-  const pa = ca.length >= 6 ? ca.slice(0, 6) : "000000";
-  const pb = cb.length >= 6 ? cb.slice(0, 6) : "000000";
+  const pa = hexSix(a);
+  const pb = hexSix(b);
   const k = Math.max(0, Math.min(1, t));
   const out = [0, 1, 2].map((i) => {
     const va = parseInt(pa.slice(i * 2, i * 2 + 2), 16) || 0;
@@ -96,7 +107,8 @@ function mixHex(a, b, t) {
   return "#" + out.join("").toUpperCase();
 }
 
-function canvasEllipse(cx, cy, rx, ry, n) {
+function canvasEllipse(o) {
+  const { cx, cy, rx, ry, n } = o;
   const pts = [];
   const count = n || 14;
   for (let k = 0; k < count; k++) {
@@ -117,13 +129,27 @@ function starPoints(cx, cy, rOuter, rInner) {
 }
 
 
+const TONE_BY_VALUE = {
+  working: C.honeyBright,
+  assigned: C.honeyBright,
+  open: C.honeyBright,
+  waiting: C.ok,
+  done: C.ok,
+  verdict: C.ok,
+  handoff: C.ok,
+  complete: C.ok,
+  killed: C.err,
+  blocked: C.err,
+  alert: C.err,
+  failed: C.err,
+  question: C.honey,
+  brief: C.honey,
+  progress: C.honey,
+};
+
 function toneFor(value) {
   const v = String(value || "").toLowerCase();
-  if (v === "working" || v === "assigned" || v === "open") return C.honeyBright;
-  if (v === "waiting" || v === "done" || v === "verdict" || v === "handoff" || v === "complete") return C.ok;
-  if (v === "killed" || v === "blocked" || v === "alert" || v === "failed") return C.err;
-  if (v === "question" || v === "brief" || v === "progress") return C.honey;
-  return C.muted;
+  return TONE_BY_VALUE[v] || C.muted;
 }
 
 module.exports = { toneFor, alphaHex, roleTitle, roleInitials, fmtTime, stopsOf, blobAlpha, hexAlpha2, fadeColor, applyFadeToShapes, lerpKeys, mixHex, canvasEllipse, starPoints };

@@ -248,7 +248,7 @@ function createBlobs(state) {
 
   function pushBlobShadowAndReading(shapes, g, blob) {
     const { cx, cy, scale } = g;
-      shapes.push({ kind: "polygon", points: canvasEllipse(cx, cy + 24 * scale, 18 * scale, 4.4 * scale, 12), fill: "#000000AA" });
+      shapes.push({ kind: "polygon", points: canvasEllipse({ cx, cy: cy + 24 * scale, rx: 18 * scale, ry: 4.4 * scale, n: 12 }), fill: "#000000AA" });
       if (blob.reading) {
         const bx = cx + 24 * scale;
         const by = cy - 28 * scale;
@@ -426,8 +426,8 @@ function createBlobs(state) {
     const { st, sx, sy } = g;
       const c1 = p(17, 35);
       const c2 = p(47, 35);
-      shapes.push({ kind: "polygon", points: canvasEllipse(c1[0], c1[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
-      shapes.push({ kind: "polygon", points: canvasEllipse(c2[0], c2[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
+      shapes.push({ kind: "polygon", points: canvasEllipse({ cx: c1[0], cy: c1[1], rx: 3.4 * sx, ry: 2.1 * sy, n: 10 }), fill: blobAlpha(st.cheek, 0.9) });
+      shapes.push({ kind: "polygon", points: canvasEllipse({ cx: c2[0], cy: c2[1], rx: 3.4 * sx, ry: 2.1 * sy, n: 10 }), fill: blobAlpha(st.cheek, 0.9) });
 
       const eyeL = p(24, 29);
       const eyeR = p(40, 29);
