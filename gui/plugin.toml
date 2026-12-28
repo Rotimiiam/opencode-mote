@@ -4,7 +4,7 @@ version = "0.4.0"
 contract = "1.22"
 description = "Live swarm board side panel for OpenCode."
 entry = "init.js"
-capabilities = ["server-rpc", "embeds", "shaders"]
+capabilities = ["server-rpc", "embeds"]
 
 [[stores]]
 name = "settings"
