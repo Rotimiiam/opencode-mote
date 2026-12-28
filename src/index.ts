@@ -153,6 +153,11 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
         },
         async execute(args: { limit?: number }, ctx: ToolContextLike) {
           const { board } = manager.ensureBoard(ctx.sessionID);
+          try {
+            manager.sweepIdleWorkers();
+          } catch {
+            // best-effort sweep
+          }
           const snapshot = store.getSnapshot(board.id, args.limit ?? 20);
           return JSON.stringify(
             { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...snapshot },
@@ -692,7 +697,12 @@ function sessionIdFromRpcInput(input: unknown): string | null {
 const rpcHandlers = {
   getSnapshot: async (input: unknown) => {
     try {
-      const { store, boardId } = pickBestRuntime(sessionIdFromRpcInput(input));
+      const { store, manager, boardId } = pickBestRuntime(sessionIdFromRpcInput(input));
+      try {
+        manager.sweepIdleWorkers();
+      } catch {
+        // best-effort sweep
+      }
       if (!boardId) {
         return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
       }
@@ -888,6 +898,11 @@ async function setupV2(ctx: any) {
       }
       case "swarm_status": {
         const { board } = manager.ensureBoard(sessionId);
+        try {
+          manager.sweepIdleWorkers();
+        } catch {
+          // best-effort sweep
+        }
         return JSON.stringify(
           { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...store.getSnapshot(board.id, input?.limit ?? 20) },
           null,

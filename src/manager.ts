@@ -12,6 +12,7 @@ const execFileAsync = promisify(execFile);
 const COORDINATOR_WAKE_KINDS = new Set<PostKind>(["handoff", "question", "verdict", "done", "alert", "brief"]);
 const WAKE_COOLDOWN_MS = 15_000;
 const FRESH_WORKING_MS = 5 * 60 * 1000;
+const DEFAULT_IDLE_RETIRE_MS = 15 * 60 * 1000;
 
 /** Minimal subset of OpenCode's session client used by SwarmManager. */
 export interface SessionClient {
@@ -230,6 +231,14 @@ export class SwarmManager {
       });
     }
 
+    // A worker that posts done/verdict has finished: close its open tasks and retire it.
+    if (member.role !== "coordinator" && (post.kind === "done" || post.kind === "verdict")) {
+      const closed = this.store.closeTasksForAssignee(board.id, member.name, member.sessionId);
+      this.store.updateMemberState(board.id, member.name, "stopped", {
+        activity: closed.length > 0 ? `finished · closed ${closed.length} task(s)` : "finished",
+      });
+    }
+
     const woken: string[] = [];
     const skipped: string[] = [];
     if (input.notify === false) {
@@ -338,6 +347,32 @@ export class SwarmManager {
     this.store.updateMemberState(resolved.board.id, resolved.member.name, "working", {
       activity: `tool:${toolName}`,
     });
+  }
+
+  /** Retire non-coordinator members that have sat idle (waiting/stale working) beyond the idle window. */
+  sweepIdleWorkers(maxIdleMs: number = DEFAULT_IDLE_RETIRE_MS): string[] {
+    const retired: string[] = [];
+    const now = Date.now();
+    let boards: Board[] = [];
+    try {
+      boards = this.store.listBoards();
+    } catch {
+      boards = [];
+    }
+    for (const board of boards) {
+      for (const m of this.store.listMembers(board.id)) {
+        if (m.name === "coordinator") continue;
+        const st = String(m.state || "").toLowerCase();
+        if (st === "killed" || st === "stopped") continue;
+        if (st !== "waiting" && st !== "working") continue;
+        const age = now - (m.lastActiveAt || 0);
+        if (age > maxIdleMs) {
+          this.store.updateMemberState(board.id, m.name, "stopped", { activity: null });
+          retired.push(m.name);
+        }
+      }
+    }
+    return retired;
   }
 
   private resolveWakeTargets(boardId: string, post: BoardPost): Member[] {

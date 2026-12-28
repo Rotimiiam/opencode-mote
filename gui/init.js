@@ -1819,16 +1819,16 @@ module.exports = plugin.defineWindow((ctx) => {
     const r = String(rawState || "").toLowerCase();
     if (mode === "completed") return "done";
     if (mode === "idle") {
-      if (r === "killed") return "killed";
+      if (r === "killed" || r === "stopped") return "killed";
       if (r === "idle" || r === "hibernating") return r;
       return index % 3 === 2 ? "idle" : "hibernating";
     }
     if (mode === "error") {
-      if (r === "killed") return "killed";
+      if (r === "killed" || r === "stopped") return "killed";
       if (["error", "failed", "blocked"].includes(r)) return "error";
       return "idle";
     }
-    if (r === "killed") return "killed";
+    if (r === "killed" || r === "stopped") return "killed";
     if (["working", "active", "assigned", "open"].includes(r)) return "working";
     if (["waiting", "pending", "queued"].includes(r)) return "waiting";
     if (["error", "failed", "blocked"].includes(r)) return "error";
@@ -3385,7 +3385,10 @@ module.exports = plugin.defineWindow((ctx) => {
       ],
     );
 
-    const memberCount = hasBoard ? members.length : roster.length;
+    const activeMembers = hasBoard
+      ? members.filter((m) => !["killed", "stopped"].includes(String(m && m.state).toLowerCase()))
+      : members;
+    const memberCount = hasBoard ? activeMembers.length : roster.length;
     const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
     const statDefs = [
       ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, mode === "idle" ? AMO.amber : undefined, "outline-pair"],

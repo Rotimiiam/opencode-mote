@@ -595,3 +595,79 @@ test("store: getSnapshot returns newest posts within byte cap and exact postCoun
     store.close();
   }
 });
+
+test("manager: posting done closes the worker's tasks and retires it", async () => {
+  const store = new BoardStore(":memory:");
+  let seq = 1;
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: `ses_w_${seq++}` } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Retire Demo", "Ship it");
+    const { member, task } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "alpha",
+      role: "fixer",
+      brief: "Finish the thing",
+    });
+    assert.equal(task.status, "assigned");
+
+    const res = await mgr.postAndNotify({
+      sessionId: member.sessionId!,
+      kind: "done",
+      body: "@coordinator finished the thing",
+    });
+    assert.ok(res.woken.includes("coordinator"));
+    assert.equal(store.getTask(board.id, task.seq)!.status, "done");
+    assert.equal(store.getMemberByName(board.id, "alpha")!.state, "stopped");
+  } finally {
+    store.close();
+  }
+});
+
+test("manager: sweepIdleWorkers retires idle workers after the window (never the coordinator)", async () => {
+  const store = new BoardStore(":memory:");
+  let seq = 1;
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: `ses_w_${seq++}` } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Sweep Demo", "Ship it");
+    const { member } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "beta",
+      role: "fixer",
+      brief: "Do the work",
+    });
+    mgr.onSessionIdle(member.sessionId!);
+    assert.equal(store.getMemberByName(board.id, "beta")!.state, "waiting");
+
+    await new Promise((r) => setTimeout(r, 25));
+    const retired = mgr.sweepIdleWorkers(10);
+    assert.ok(retired.includes("beta"), "idle worker retired");
+    assert.equal(store.getMemberByName(board.id, "beta")!.state, "stopped");
+
+    // Coordinator is never swept even when idle past the window.
+    mgr.onSessionIdle("ses_coord");
+    await new Promise((r) => setTimeout(r, 15));
+    const retired2 = mgr.sweepIdleWorkers(5);
+    assert.ok(!retired2.includes("coordinator"));
+    assert.equal(store.getMemberByName(board.id, "coordinator")!.state, "waiting");
+  } finally {
+    store.close();
+  }
+});

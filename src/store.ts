@@ -594,6 +594,29 @@ export class BoardStore {
     return rows.map((r) => this.mapTask(r));
   }
 
+  listBoards(): Board[] {
+    const rows = this.db.prepare("SELECT * FROM boards ORDER BY updated_at DESC").all() as Record<string, any>[];
+    return rows.map((r) => this.mapBoard(r));
+  }
+
+  /** Auto-close open/assigned tasks owned by a member (called when a worker posts kind="done"). */
+  closeTasksForAssignee(boardId: string, assigneeName: string, sessionId?: string | null): BoardTask[] {
+    const closed: BoardTask[] = [];
+    const now = Date.now();
+    for (const t of this.listTasks(boardId)) {
+      if (t.assigneeName !== assigneeName) continue;
+      if (t.status !== "open" && t.status !== "assigned") continue;
+      this.db
+        .prepare(
+          "UPDATE tasks SET status = 'done', verdict_session_id = ?, updated_at = ? WHERE board_id = ? AND seq = ?",
+        )
+        .run(sessionId ?? null, now, boardId, t.seq);
+      const updated = this.getTask(boardId, t.seq);
+      if (updated) closed.push(updated);
+    }
+    return closed;
+  }
+
   getMentionGraph(boardId: string): MentionEdge[] {
     const rows = this.db
       .prepare("SELECT author_name, mentions_json FROM board_posts WHERE board_id = ?")
