@@ -23,23 +23,24 @@ function createPanels(state) {
     return null;
   }
 
+  function tileBorder(highlight, fallback) {
+    return highlight ? blobAlpha(highlight, 0.55) : fallback;
+  }
+
   function amoStatTile(o) {
     const { key, label, value, accent, highlight, glow, iconName } = o;
     const iconColor = highlight || AMO.muted;
-    const inner = ui.col(
-      { key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 },
-      [
-        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
-          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
-          iconName ? miniStatIcon(key, iconName, iconColor) : null,
-        ]),
-        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
-      ],
-    );
+    const rows = [
+      ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
+        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
+        iconName ? miniStatIcon(key, iconName, iconColor) : null,
+      ]),
+      ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
+    ];
     if (glow && glow.bends) {
       const w = glow.w || 88;
       const h = glow.h || 52;
-      const border = highlight ? blobAlpha(highlight, 0.55) : glow.border || AMO.line;
+      const border = tileBorder(highlight, glow.border || AMO.line);
       const bg = ui.canvas({
         key: key + "-bent-bg",
         w: "full",
@@ -49,38 +50,20 @@ function createPanels(state) {
         shapes: bentPanelShapes({ bends: glow.bends, w, h, stroke: border, glowInfo: glow }),
         role: "presentation",
       });
+      const inner = ui.col({ key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 }, rows);
       return ui.box(
-        {
-          key,
-          grow: 1,
-          minW: 0,
-          h: h,
-          offset: glow.offset,
-          scale: glow.scale,
-          rotate: glow.rotate,
-        },
+        { key, grow: 1, minW: 0, h: h, offset: glow.offset, scale: glow.scale, rotate: glow.rotate },
         [bg, inner],
       );
     }
     return ui.col(
       {
-        key,
-        gap: 2,
-        pad: 6,
-        px: 8,
+        key, gap: 2, pad: 6, px: 8,
         fill: AMO.card,
-        border: highlight ? blobAlpha(highlight, 0.55) : AMO.line,
-        radius: 5,
-        grow: 1,
-        minW: 0,
+        border: tileBorder(highlight, AMO.line),
+        radius: 5, grow: 1, minW: 0,
       },
-      [
-        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
-          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
-          iconName ? miniStatIcon(key, iconName, iconColor) : null,
-        ]),
-        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
-      ],
+      rows,
     );
   }
 
@@ -129,20 +112,24 @@ function createPanels(state) {
       ", " + x.toFixed(2) + " " + yEnd.toFixed(2);
   }
 
+  function bendValue(b, keyName) {
+    return b ? b[keyName] : 0;
+  }
+
+  function bendPosValue(b, keyName) {
+    return b ? b[keyName] : 0.5;
+  }
+
   function bentPanelPath(b, w, h) {
     const pw = Math.max(20, w || 100);
     const ph = Math.max(20, h || 100);
     const r = Math.min(7, Math.max(3, Math.min(pw, ph) * 0.1));
     const hRad = Math.min(52, Math.max(16, pw * 0.34));
     const vRad = Math.min(48, Math.max(14, ph * 0.44));
-    const top = b ? b.top : 0;
-    const right = b ? b.right : 0;
-    const bottom = b ? b.bottom : 0;
-    const left = b ? b.left : 0;
-    const topEdge = loserHorizontalEdge({ xStart: r, xEnd: pw - r, y: 0, contactX: pw * (b ? b.topPos : 0.5), bend: top, radius: hRad });
-    const rightEdge = loserVerticalEdge({ yStart: r, yEnd: ph - r, x: pw, contactY: ph * (b ? b.rightPos : 0.5), bend: right, radius: vRad });
-    const bottomEdge = loserHorizontalEdge({ xStart: pw - r, xEnd: r, y: ph, contactX: pw * (b ? b.bottomPos : 0.5), bend: bottom, radius: hRad });
-    const leftEdge = loserVerticalEdge({ yStart: ph - r, yEnd: r, x: 0, contactY: ph * (b ? b.leftPos : 0.5), bend: left, radius: vRad });
+    const topEdge = loserHorizontalEdge({ xStart: r, xEnd: pw - r, y: 0, contactX: pw * bendPosValue(b, "topPos"), bend: bendValue(b, "top"), radius: hRad });
+    const rightEdge = loserVerticalEdge({ yStart: r, yEnd: ph - r, x: pw, contactY: ph * bendPosValue(b, "rightPos"), bend: bendValue(b, "right"), radius: vRad });
+    const bottomEdge = loserHorizontalEdge({ xStart: pw - r, xEnd: r, y: ph, contactX: pw * bendPosValue(b, "bottomPos"), bend: bendValue(b, "bottom"), radius: hRad });
+    const leftEdge = loserVerticalEdge({ yStart: ph - r, yEnd: r, x: 0, contactY: ph * bendPosValue(b, "leftPos"), bend: bendValue(b, "left"), radius: vRad });
     return "M " + r.toFixed(2) + " 0 " + topEdge +
       " Q " + pw.toFixed(2) + " 0, " + pw.toFixed(2) + " " + r.toFixed(2) + " " + rightEdge +
       " Q " + pw.toFixed(2) + " " + ph.toFixed(2) + ", " + (pw - r).toFixed(2) + " " + ph.toFixed(2) + " " + bottomEdge +
@@ -150,78 +137,72 @@ function createPanels(state) {
       " Q 0 0, " + r.toFixed(2) + " 0 Z";
   }
 
+  function pushGlowBloom(shapes, ctx) {
+    shapes.push({
+      kind: "path",
+      d: ctx.path,
+      gradient: {
+        kind: "radial",
+        center: [ctx.gx, ctx.gy],
+        radius: ctx.glowR,
+        stops: [
+          { offset: 0, color: blobAlpha(ctx.glowInfo.color, Math.min(0.32, 0.24 * ctx.prox)) },
+          { offset: 0.45, color: blobAlpha(ctx.glowInfo.color, Math.min(0.11, 0.08 * ctx.prox)) },
+          { offset: 1, color: blobAlpha(ctx.glowInfo.color, 0) },
+        ],
+      },
+    });
+  }
+
+  function collectDotTiers(ctx) {
+    const step = 16;
+    const dotMaxR = Math.min(ctx.glowR * 0.8, 96);
+    const xStart = Math.max(6, Math.floor((ctx.gx - dotMaxR) / step) * step + 5);
+    const xEnd = Math.min(ctx.pw - 6, ctx.gx + dotMaxR);
+    const yStart = Math.max(6, Math.floor((ctx.gy - dotMaxR) / step) * step + 5);
+    const yEnd = Math.min(ctx.ph - 6, ctx.gy + dotMaxR);
+    const dotTiers = ["", "", "", ""];
+    const dotR = 1.1;
+    for (let dy = yStart; dy <= yEnd; dy += step) {
+      for (let dx = xStart; dx <= xEnd; dx += step) {
+        const dist = Math.hypot(dx - ctx.gx, dy - ctx.gy);
+        if (dist >= dotMaxR) continue;
+        const fade = 1 - dist / dotMaxR;
+        const alpha = fade * fade * Math.min(0.62, 0.48 * ctx.prox);
+        if (alpha <= 0.035) continue;
+        const ti = Math.min(3, Math.floor(fade * 4));
+        dotTiers[ti] += "M" + dx.toFixed(1) + " " + (dy - dotR).toFixed(1) + "a" + dotR + " " + dotR + " 0 1 0 0 " + 2 * dotR + "a" + dotR + " " + dotR + " 0 1 0 0 " + -2 * dotR;
+      }
+    }
+    return dotTiers;
+  }
+
+  function pushDotCluster(shapes, ctx) {
+    const dotTiers = collectDotTiers(ctx);
+    const baseDotAlpha = Math.min(0.62, 0.48 * ctx.prox);
+    dotTiers.forEach((d, ti) => {
+      if (!d) return;
+      const fadeMid = (ti + 0.5) / 4;
+      shapes.push({ kind: "path", d, fill: blobAlpha(ctx.glowInfo.color, fadeMid * fadeMid * baseDotAlpha) });
+    });
+  }
+
   function bentPanelShapes(o) {
     const { bends: b, w, h, stroke, glowInfo } = o;
     const pw = Math.max(20, w || 100);
     const ph = Math.max(20, h || 100);
     const path = bentPanelPath(b, pw, ph);
-    const shapes = [
-      // Clean matte AMOLED card surface matching Stitch (#0A0A0A resting).
-      {
-        kind: "path",
-        d: path,
-        fill: AMO.card,
-      },
-    ];
+    const shapes = [{ kind: "path", d: path, fill: AMO.card }];
     const hasGlow = glowInfo && glowInfo.prox > 0.03 && glowInfo.color;
     if (hasGlow) {
       const prox = Math.min(1.25, glowInfo.prox);
       const gx = Number(((glowInfo.glowX != null ? glowInfo.glowX : 0.5) * pw).toFixed(1));
       const gy = Number(((glowInfo.glowY != null ? glowInfo.glowY : 0.5) * ph).toFixed(1));
       const glowR = Math.min(145, Math.max(68, Math.max(pw, ph) * 0.48));
-      // Clipped radial bloom inside the bent card silhouette (zero bleed outside).
-      shapes.push({
-        kind: "path",
-        d: path,
-        gradient: {
-          kind: "radial",
-          center: [gx, gy],
-          radius: glowR,
-          stops: [
-            { offset: 0, color: blobAlpha(glowInfo.color, Math.min(0.32, 0.24 * prox)) },
-            { offset: 0.45, color: blobAlpha(glowInfo.color, Math.min(0.11, 0.08 * prox)) },
-            { offset: 1, color: blobAlpha(glowInfo.color, 0) },
-          ],
-        },
-      });
-      // Localized halftone dot cluster ONLY inside active card near contact point.
-      // Dots are merged into 4 alpha-tier SVG paths (instead of one shape per dot) to keep
-      // per-frame canvas op counts low on busy boards.
-      const step = 16;
-      const dotMaxR = Math.min(glowR * 0.8, 96);
-      const minX = 6;
-      const maxX = pw - 6;
-      const minY = 6;
-      const maxY = ph - 6;
-      const xStart = Math.max(minX, Math.floor((gx - dotMaxR) / step) * step + 5);
-      const xEnd = Math.min(maxX, gx + dotMaxR);
-      const yStart = Math.max(minY, Math.floor((gy - dotMaxR) / step) * step + 5);
-      const yEnd = Math.min(maxY, gy + dotMaxR);
-      const dotTiers = ["", "", "", ""];
-      const dotR = 1.1;
-      for (let dy = yStart; dy <= yEnd; dy += step) {
-        for (let dx = xStart; dx <= xEnd; dx += step) {
-          const dist = Math.hypot(dx - gx, dy - gy);
-          if (dist < dotMaxR) {
-            const fade = 1 - dist / dotMaxR;
-            const alpha = fade * fade * Math.min(0.62, 0.48 * prox);
-            if (alpha > 0.035) {
-              const ti = Math.min(3, Math.floor(fade * 4));
-              const px1 = dx.toFixed(1);
-              const py1 = dy.toFixed(1);
-              dotTiers[ti] += "M" + px1 + " " + (Number(py1) - dotR).toFixed(1) + "a" + dotR + " " + dotR + " 0 1 0 0 " + 2 * dotR + "a" + dotR + " " + dotR + " 0 1 0 0 " + -2 * dotR;
-            }
-          }
-        }
-      }
-      const baseDotAlpha = Math.min(0.62, 0.48 * prox);
-      dotTiers.forEach((d, ti) => {
-        if (!d) return;
-        const fadeMid = (ti + 0.5) / 4;
-        shapes.push({ kind: "path", d, fill: blobAlpha(glowInfo.color, fadeMid * fadeMid * baseDotAlpha) });
-      });
+      const ctx = { path, glowInfo, prox, gx, gy, glowR, pw, ph };
+      pushGlowBloom(shapes, ctx);
+      pushDotCluster(shapes, ctx);
     }
-    // Crisp 1px bent outline (aspect-accurate in pixel viewBox).
     shapes.push({
       kind: "path",
       d: path,
@@ -232,43 +213,54 @@ function createPanels(state) {
     return shapes;
   }
 
+  function pickNum(v, fallback) {
+    return v != null ? v : fallback;
+  }
+
+  function resolveCardBends(e) {
+    if (e.bends) return e.bends;
+    return e.glow && e.glow.bends ? e.glow.bends : null;
+  }
+
+  function bentAmoCard(key, children, e, bends) {
+    const glow = e.glow;
+    const w = (glow && glow.w) || Math.max(80, state.panelW - 20);
+    const h = (glow && glow.h) || 80;
+    const bg = ui.canvas({
+      key: key + "-bent-bg",
+      w: "full",
+      h: "full",
+      pin: { left: 0, top: 0, right: 0, bottom: 0 },
+      viewBox: [w, h],
+      shapes: bentPanelShapes({ bends, w, h, stroke: e.border || AMO.line, glowInfo: glow }),
+      role: "presentation",
+    });
+    return ui.box(
+      {
+        key,
+        w: "full",
+        h: h,
+        pad: pickNum(e.pad, 8),
+        gap: pickNum(e.gap, 6),
+        offset: e.offset,
+        scale: e.scale,
+        rotate: e.rotate,
+      },
+      [bg, ui.col({ key: key + "-inner", w: "full", gap: pickNum(e.gap, 6) }, children)],
+    );
+  }
+
   function amoCard(key, children, extra) {
     const e = extra || {};
-    const glow = e.glow;
-    if (e.bends || (glow && glow.bends)) {
-      const bends = e.bends || glow.bends;
-      const w = (glow && glow.w) || Math.max(80, state.panelW - 20);
-      const h = (glow && glow.h) || 80;
-      const bg = ui.canvas({
-        key: key + "-bent-bg",
-        w: "full",
-        h: "full",
-        pin: { left: 0, top: 0, right: 0, bottom: 0 },
-        viewBox: [w, h],
-        shapes: bentPanelShapes({ bends, w, h, stroke: e.border || AMO.line, glowInfo: glow }),
-        role: "presentation",
-      });
-      return ui.box(
-        {
-          key,
-          w: "full",
-          h: h,
-          pad: e.pad != null ? e.pad : 8,
-          gap: e.gap != null ? e.gap : 6,
-          offset: e.offset,
-          scale: e.scale,
-          rotate: e.rotate,
-        },
-        [bg, ui.col({ key: key + "-inner", w: "full", gap: e.gap != null ? e.gap : 6 }, children)],
-      );
-    }
+    const bends = resolveCardBends(e);
+    if (bends) return bentAmoCard(key, children, e, bends);
     const props = {
       key,
       gap: 6,
       pad: 8,
       fill: AMO.card,
       border: AMO.line,
-      radius: e.radius != null ? e.radius : 8,
+      radius: pickNum(e.radius, 8),
       ...e,
     };
     return ui.col(props, children);
@@ -295,73 +287,106 @@ function createPanels(state) {
     );
   }
 
-  function panelGlow(o) {
-    const { key, y0, y1, roster, mode } = o;
-    const xLArg = o.xL;
-    const xRArg = o.xR;
-    const xL = xLArg != null ? xLArg : 10;
-    const xR = xRArg != null ? xRArg : Math.max(xL + 20, state.panelW - 10);
-    const yT = y0;
-    const yB = y1;
+  function glowBounds(o) {
+    const xL = o.xL != null ? o.xL : 10;
+    const xR = o.xR != null ? o.xR : Math.max(xL + 20, state.panelW - 10);
     const w = Math.max(40, Math.round(xR - xL));
-    const h = Math.max(36, Math.round(yB - yT));
-    const amp = Math.min(16, Math.max(7, Math.min(w, h) * 0.19));
-    let best = 0;
-    let color = null;
-    let ox = 0;
-    let oy = 0;
-    let rot = 0;
-    let tTop = 0, tRight = 0, tBottom = 0, tLeft = 0;
-    let tTopPos = 0.5, tRightPos = 0.5, tBottomPos = 0.5, tLeftPos = 0.5;
-    let tGlowX = 0.5, tGlowY = 0.5;
+    const h = Math.max(36, Math.round(o.y1 - o.y0));
+    return { xL, xR, yT: o.y0, yB: o.y1, w, h, amp: Math.min(16, Math.max(7, Math.min(w, h) * 0.19)) };
+  }
 
-    roster.forEach((b) => {
-      if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
-      const xOut = b.x < xL ? xL - b.x : b.x > xR ? b.x - xR : 0;
-      const yOut = b.y < yT ? yT - b.y : b.y > yB ? b.y - yB : 0;
-      const dRect = Math.hypot(xOut, yOut);
-      const dTop = Math.abs(b.y - yT) + xOut * 0.45;
-      const dBottom = Math.abs(b.y - yB) + xOut * 0.45;
-      const dLeft = Math.abs(b.x - xL) + yOut * 0.45;
-      const dRight = Math.abs(b.x - xR) + yOut * 0.45;
-      const minD = Math.min(dRect, dTop, dBottom, dLeft, dRight);
-      if (minD < 68) {
-        const stuckBoost = String(b.state) === "error" ? 1.25 : 1.0;
-        const prox = Math.max(0, 1 - minD / 68) * stuckBoost;
-        if (prox > best) {
-          best = prox;
-          const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-          color = st.base;
-          const cyMid = (yT + yB) / 2;
-          const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (yB - yT) / 2)));
-          const nx = b.x < (xL + xR) / 2 ? -1 : 1;
-          ox = -nx * 3.5 * prox;
-          oy = -ny * 2.5 * prox;
-          rot = nx * 0.65 * prox;
-          const relX = Math.max(0.08, Math.min(0.92, (b.x - xL) / Math.max(1, xR - xL)));
-          const relY = Math.max(0.08, Math.min(0.92, (b.y - yT) / Math.max(1, yB - yT)));
-          tGlowX = relX;
-          tGlowY = relY;
-          tTop = 0; tRight = 0; tBottom = 0; tLeft = 0;
-          if (minD === dTop) {
-            tTop = (b.y < yT ? 1 : -0.8) * amp * prox;
-            tTopPos = relX;
-          } else if (minD === dBottom) {
-            tBottom = (b.y > yB ? -1 : 0.8) * amp * prox;
-            tBottomPos = relX;
-          } else if (minD === dLeft) {
-            tLeft = (b.x < xL ? 1 : -0.8) * amp * prox;
-            tLeftPos = relY;
-          } else if (minD === dRight) {
-            tRight = (b.x > xR ? -1 : 0.8) * amp * prox;
-            tRightPos = relY;
-          }
-        }
-      }
-    });
+  function blobEdgeDistances(b, bd) {
+    if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return null;
+    const xOut = b.x < bd.xL ? bd.xL - b.x : b.x > bd.xR ? b.x - bd.xR : 0;
+    const yOut = b.y < bd.yT ? bd.yT - b.y : b.y > bd.yB ? b.y - bd.yB : 0;
+    return {
+      xOut,
+      yOut,
+      dTop: Math.abs(b.y - bd.yT) + xOut * 0.45,
+      dBottom: Math.abs(b.y - bd.yB) + xOut * 0.45,
+      dLeft: Math.abs(b.x - bd.xL) + yOut * 0.45,
+      dRight: Math.abs(b.x - bd.xR) + yOut * 0.45,
+      dRect: Math.hypot(xOut, yOut),
+    };
+  }
 
+  function edgeBendFor(target, b, bd, dists, relX, relY, prox) {
+    if (dists.minD === dists.dTop) {
+      target.tTop = (b.y < bd.yT ? 1 : -0.8) * bd.amp * prox;
+      target.tTopPos = relX;
+    } else if (dists.minD === dists.dBottom) {
+      target.tBottom = (b.y > bd.yB ? -1 : 0.8) * bd.amp * prox;
+      target.tBottomPos = relX;
+    } else if (dists.minD === dists.dLeft) {
+      target.tLeft = (b.x < bd.xL ? 1 : -0.8) * bd.amp * prox;
+      target.tLeftPos = relY;
+    } else if (dists.minD === dists.dRight) {
+      target.tRight = (b.x > bd.xR ? -1 : 0.8) * bd.amp * prox;
+      target.tRightPos = relY;
+    }
+  }
+
+  function glowTargetFor(b, bd, dists, prox) {
+    const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+    const cyMid = (bd.yT + bd.yB) / 2;
+    const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (bd.yB - bd.yT) / 2)));
+    const nx = b.x < (bd.xL + bd.xR) / 2 ? -1 : 1;
+    const relX = Math.max(0.08, Math.min(0.92, (b.x - bd.xL) / Math.max(1, bd.xR - bd.xL)));
+    const relY = Math.max(0.08, Math.min(0.92, (b.y - bd.yT) / Math.max(1, bd.yB - bd.yT)));
+    const target = {
+      best: prox,
+      color: st.base,
+      ox: -nx * 3.5 * prox,
+      oy: -ny * 2.5 * prox,
+      rot: nx * 0.65 * prox,
+      tTop: 0, tRight: 0, tBottom: 0, tLeft: 0,
+      tTopPos: 0.5, tRightPos: 0.5, tBottomPos: 0.5, tLeftPos: 0.5,
+      tGlowX: relX,
+      tGlowY: relY,
+    };
+    edgeBendFor(target, b, bd, dists, relX, relY, prox);
+    return target;
+  }
+
+  function computeGlowTargets(roster, bd) {
+    let best = { best: 0, color: null, ox: 0, oy: 0, rot: 0, tTop: 0, tRight: 0, tBottom: 0, tLeft: 0, tTopPos: 0.5, tRightPos: 0.5, tBottomPos: 0.5, tLeftPos: 0.5, tGlowX: 0.5, tGlowY: 0.5 };
+    for (const b of roster) {
+      const dists = blobEdgeDistances(b, bd);
+      if (!dists) continue;
+      const minD = Math.min(dists.dRect, dists.dTop, dists.dBottom, dists.dLeft, dists.dRight);
+      if (minD >= 68) continue;
+      const stuckBoost = String(b.state) === "error" ? 1.25 : 1.0;
+      const prox = Math.max(0, 1 - minD / 68) * stuckBoost;
+      if (prox > best.best) best = glowTargetFor(b, bd, { ...dists, minD }, prox);
+    }
+    return best;
+  }
+
+  function stepBendSprings(ps, target, now) {
+    if (state.reducedMotion || state.paused) return;
+    const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
+    ps.last = now;
+    const stiff = Math.min(0.5, 0.22 * dt);
+    const damp = Math.pow(0.72, dt);
+    ps.topVel = (ps.topVel + (target.tTop - ps.top) * stiff) * damp;
+    ps.top += ps.topVel;
+    ps.rightVel = (ps.rightVel + (target.tRight - ps.right) * stiff) * damp;
+    ps.right += ps.rightVel;
+    ps.bottomVel = (ps.bottomVel + (target.tBottom - ps.bottom) * stiff) * damp;
+    ps.bottom += ps.bottomVel;
+    ps.leftVel = (ps.leftVel + (target.tLeft - ps.left) * stiff) * damp;
+    ps.left += ps.leftVel;
+    const lerpP = Math.min(0.6, 0.24 * dt);
+    ps.topPos += (target.tTopPos - ps.topPos) * lerpP;
+    ps.rightPos += (target.tRightPos - ps.rightPos) * lerpP;
+    ps.bottomPos += (target.tBottomPos - ps.bottomPos) * lerpP;
+    ps.leftPos += (target.tLeftPos - ps.leftPos) * lerpP;
+    ps.glowX += (target.tGlowX - ps.glowX) * lerpP;
+    ps.glowY += (target.tGlowY - ps.glowY) * lerpP;
+  }
+
+  function bendStateFor(key, now) {
     let ps = state.bend[key];
-    const now = Date.now();
     if (!ps) {
       ps = {
         top: 0, topVel: 0, topPos: 0.5,
@@ -373,40 +398,28 @@ function createPanels(state) {
       };
       state.bend[key] = ps;
     }
-    if (!state.reducedMotion && !state.paused) {
-      const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
-      ps.last = now;
-      const stiff = Math.min(0.5, 0.22 * dt);
-      const damp = Math.pow(0.72, dt);
-      ps.topVel = (ps.topVel + (tTop - ps.top) * stiff) * damp;
-      ps.top += ps.topVel;
-      ps.rightVel = (ps.rightVel + (tRight - ps.right) * stiff) * damp;
-      ps.right += ps.rightVel;
-      ps.bottomVel = (ps.bottomVel + (tBottom - ps.bottom) * stiff) * damp;
-      ps.bottom += ps.bottomVel;
-      ps.leftVel = (ps.leftVel + (tLeft - ps.left) * stiff) * damp;
-      ps.left += ps.leftVel;
-      const lerpP = Math.min(0.6, 0.24 * dt);
-      ps.topPos += (tTopPos - ps.topPos) * lerpP;
-      ps.rightPos += (tRightPos - ps.rightPos) * lerpP;
-      ps.bottomPos += (tBottomPos - ps.bottomPos) * lerpP;
-      ps.leftPos += (tLeftPos - ps.leftPos) * lerpP;
-      ps.glowX += (tGlowX - ps.glowX) * lerpP;
-      ps.glowY += (tGlowY - ps.glowY) * lerpP;
-    }
+    return ps;
+  }
 
-    const active = best > 0.03;
+  function panelGlow(o) {
+    const { key, roster } = o;
+    const bd = glowBounds(o);
+    const target = computeGlowTargets(roster, bd);
+    const now = Date.now();
+    const ps = bendStateFor(key, now);
+    stepBendSprings(ps, target, now);
+    const active = target.best > 0.03;
     return {
-      w,
-      h,
-      color: color || AMO.line,
+      w: bd.w,
+      h: bd.h,
+      color: target.color || AMO.line,
       glowX: Number(ps.glowX.toFixed(3)),
       glowY: Number(ps.glowY.toFixed(3)),
-      border: active && color ? blobAlpha(color, 0.30 + Math.min(0.6, best * 0.58)) : undefined,
+      border: active && target.color ? blobAlpha(target.color, 0.30 + Math.min(0.6, target.best * 0.58)) : undefined,
       fill: AMO.card,
-      offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: active ? 1 + 0.015 * best : 1,
-      rotate: active ? Number(rot.toFixed(2)) : 0,
+      offset: active ? { x: Number(target.ox.toFixed(2)), y: Number(target.oy.toFixed(2)) } : undefined,
+      scale: active ? 1 + 0.015 * target.best : 1,
+      rotate: active ? Number(target.rot.toFixed(2)) : 0,
       bends: {
         top: Number(ps.top.toFixed(2)),
         right: Number(ps.right.toFixed(2)),
@@ -417,7 +430,7 @@ function createPanels(state) {
         bottomPos: Number(ps.bottomPos.toFixed(3)),
         leftPos: Number(ps.leftPos.toFixed(3)),
       },
-      prox: best,
+      prox: target.best,
     };
   }
 
