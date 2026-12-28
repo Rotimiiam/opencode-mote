@@ -1,6 +1,6 @@
 // Smoke test for the native Blobs AMOLED Psychoscript panel (gui/init.js).
 // Stubs @opencode/plugin and @opencode/ui, drives poll + render cycles for
-// working / completed / error / idle states, and verifies the embedded web view toggle.
+// working / completed / error / idle states, blob hit targets, and the embedded web view toggle.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -50,6 +50,12 @@ function walk(n, pred, out) {
 
 function textOf(n) {
   return (n.children || []).map((c) => (typeof c === "string" ? c : "")).join("");
+}
+
+function shapesOf(tree) {
+  return walk(tree, (n) => n.kind === "canvas")
+    .filter((n) => String(n.props.key || "").includes("overlay"))
+    .flatMap((n) => n.props.shapes || []);
 }
 
 const baseMembers = [
@@ -118,28 +124,33 @@ function wait(ms) {
 }
 
 function findRefreshButton(tree) {
-  return walk(tree, (n) => n.kind === "button" && n.props.key === "sb-amo-refresh-btn")[0];
+  return walk(tree, (n) => n.kind === "row" && n.props.key === "sb-amo-refresh-btn")[0];
 }
 
 (async () => {
-  await wait(60); // initial poll
+  await wait(60);
 
   // 1. Default native Blobs AMOLED panel (working).
-  const treeWorking = spec.render({ reducedMotion: false });
-  const canvases = walk(treeWorking, (n) => n.kind === "canvas");
-  assert.equal(canvases.length, 1, "one blob canvas rendered");
-  assert.deepEqual(canvases[0].props.viewBox, [480, 820], "blob canvas viewBox is [width, height]");
-  const shapes = canvases[0].props.shapes;
-  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has glowing motes and slime blobs");
+  const treeWorking = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
+  const layers = walk(treeWorking, (n) => n.kind === "canvas" && ["sb-amo-overlay-back", "sb-amo-overlay-front"].includes(n.props.key));
+  assert.equal(layers.length, 2, "back and front blob canvases rendered");
+  assert.deepEqual(layers[1].props.viewBox, [400, 760], "blob canvas viewBox matches panel width/height");
+  const shapes = shapesOf(treeWorking);
+  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has motes and slime blobs");
   assert.ok(shapes.some((s) => s.kind === "path" && typeof s.d === "string" && s.d.includes("C")), "slime blob path rendered");
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
-  assert.equal(walk(treeWorking, (n) => n.kind === "box" && n.props.key === "sb-amo-root").length, 1, "root box present");
-  const titles = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Swarm Board");
-  assert.equal(titles.length, 1, "single Swarm Board title (no duplicate header)");
-  const statuses = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running");
-  assert.equal(statuses.length, 1, "running status pill rendered");
+  const logo = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-logo")[0];
+  assert.ok(logo && logo.props.shapes.some((s) => s.kind === "circle" && s.fill === "#F59E0B"), "orange hub logo rendered");
+  assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Swarm Board").length, 1, "single Swarm Board title");
+  assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running").length, 1, "running status pill rendered");
   assert.ok(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow");
-  assert.equal(walk(treeWorking, (n) => n.kind === "button" && n.props.key === "sb-amo-web-btn").length, 1, "Web toggle present");
+  assert.equal(walk(treeWorking, (n) => n.kind === "box" && n.props.key === "sb-amo-web-btn").length, 0, "Web toggle is custom row");
+  assert.equal(walk(treeWorking, (n) => n.kind === "row" && n.props.key === "sb-amo-web-btn").length, 1, "Web toggle present");
+
+  // Pointer hit targets are real interactive boxes (not canvas handlers which would block buttons).
+  const hitTargets = walk(treeWorking, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
+  assert.equal(hitTargets.length, 3, "one hit target per blob");
+  assert.ok(hitTargets.every((h) => typeof h.props.onPress === "function"), "blob hit targets handle click");
 
   // 2. Completed state.
   snapshot = {
@@ -150,9 +161,9 @@ function findRefreshButton(tree) {
   };
   findRefreshButton(treeWorking).props.onPress();
   await wait(60);
-  const treeDone = spec.render({ reducedMotion: false });
+  const treeDone = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
   assert.equal(walk(treeDone, (n) => n.kind === "text" && textOf(n) === "completed").length, 1, "completed status pill");
-  const doneShapes = walk(treeDone, (n) => n.kind === "canvas")[0].props.shapes;
+  const doneShapes = shapesOf(treeDone);
   assert.ok(doneShapes.some((s) => s.kind === "polygon" && s.fill === "#FDE68A"), "celebrating sparkle stars rendered");
   assert.ok(walk(treeDone, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // COMPLETED").length === 1, "completed hub eyebrow");
 
@@ -165,44 +176,41 @@ function findRefreshButton(tree) {
   };
   findRefreshButton(treeDone).props.onPress();
   await wait(60);
-  const treeError = spec.render({ reducedMotion: false });
+  const treeError = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
   assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "error").length, 1, "error status pill");
-  assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "Reconnect").length, 0, "Reconnect is a button not duplicate text");
-  assert.equal(walk(treeError, (n) => n.kind === "button" && n.props.text === "Reconnect").length, 1, "Reconnect primary button present");
+  assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "Reconnect").length, 1, "Reconnect primary text present");
   assert.ok(walk(treeError, (n) => n.kind === "text" && textOf(n) === "ERR_TASK_15").length === 1, "error badge shows task");
 
   // 4. Idle / hibernating (no board) still renders the crew with sleeping blobs.
   snapshot = { board: null, empty: true, members: [], posts: [], tasks: [], claims: [], graph: [], boardUrl: "" };
   findRefreshButton(treeError).props.onPress();
   await wait(60);
-  const treeIdle = spec.render({ reducedMotion: false });
+  const treeIdle = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
   assert.equal(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "idle").length, 1, "idle status pill");
-  const idleCanvas = walk(treeIdle, (n) => n.kind === "canvas")[0];
-  assert.ok(idleCanvas && idleCanvas.props.shapes.length > 60, "idle crew canvas rendered");
+  assert.ok(shapesOf(treeIdle).length > 60, "idle crew canvas rendered");
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
-  // 5. Pointer interaction: moving the pointer then clicking a blob wakes it and shows a speech bubble.
-  const overlayCanvas = walk(treeIdle, (n) => n.kind === "canvas" && n.props.key === "sb-amo-overlay")[0];
-  assert.ok(overlayCanvas, "overlay canvas present");
-  assert.equal(typeof overlayCanvas.props.onPointerMove, "function", "overlay handles pointer move");
-  assert.equal(typeof overlayCanvas.props.onPointerDown, "function", "overlay handles pointer down");
-  overlayCanvas.props.onPointerMove({ nx: 62 / 480, ny: 150 / 820, inside: true });
-  overlayCanvas.props.onPointerDown({ nx: 62 / 480, ny: 150 / 820, inside: true });
-  const treeAfterClick = spec.render({ reducedMotion: false });
-  assert.ok(walk(treeAfterClick, (n) => n.kind === "text" && /Crew awake|:/.test(textOf(n))).some((n) => String(n.props.key || "").includes("bubble")), "clicking a blob triggers a speech bubble");
-  const clickShapes = walk(treeAfterClick, (n) => n.kind === "canvas")[0].props.shapes;
+  // 5. Blob hit target wakes a blob and shows a speech bubble.
+  const idleHits = walk(treeIdle, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
+  assert.ok(idleHits.length >= 1, "idle blob hit targets present");
+  idleHits[0].props.onPress();
+  const treeAfterClick = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
+  assert.ok(
+    walk(treeAfterClick, (n) => n.kind === "text" && String(n.props.key || "").includes("bubble-text")).length === 1,
+    "blob click triggers speech bubble",
+  );
+  const clickShapes = shapesOf(treeAfterClick);
   assert.ok(clickShapes.some((s) => s.kind === "polygon" && s.fill === "#FDE68A"), "woke blob shows sparkle stars");
 
-  // Reduced motion freezes animation (identical shapes across renders).
-  const treeReduced = spec.render({ reducedMotion: true });
-  const reducedShapes = walk(treeReduced, (n) => n.kind === "canvas")[0].props.shapes;
+  // Reduced motion freezes animation (identical overlay shapes across renders).
+  const treeReduced = spec.render({ reducedMotion: true }, { width: 400, height: 760 });
+  const reducedShapes = shapesOf(treeReduced);
   await wait(120);
-  const treeReduced2 = spec.render({ reducedMotion: true });
-  const reducedShapes2 = walk(treeReduced2, (n) => n.kind === "canvas")[0].props.shapes;
-  assert.deepEqual(reducedShapes, reducedShapes2, "reduced motion freezes blob animation");
+  const treeReduced2 = spec.render({ reducedMotion: true }, { width: 400, height: 760 });
+  assert.deepEqual(reducedShapes, shapesOf(treeReduced2), "reduced motion freezes blob animation");
 
   // 6. Web toggle switches to the embedded Colony board view.
-  const webBtn = walk(treeReduced, (n) => n.kind === "button" && n.props.key === "sb-amo-web-btn")[0];
+  const webBtn = walk(treeReduced, (n) => n.kind === "row" && n.props.key === "sb-amo-web-btn")[0];
   assert.ok(webBtn, "web toggle exists");
   webBtn.props.onPress();
   spec.render({ reducedMotion: false }); // triggers ensureEmbed creation
