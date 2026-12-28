@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <rect width="1024" height="1024" fill="#000000"/>
+  <!-- Blob Outline (amber #f59e0b) -->
+  <path d="M 556 588 L 415 588 C 355 588 340 530 352 465 C 368 370 420 285 512 285 C 604 285 656 370 672 465 C 684 530 669 588 609 588 L 585 588" fill="none" stroke="#f59e0b" stroke-width="26" stroke-linecap="round" stroke-linejoin="round" />
+
+  <!-- Eyes (white) -->
+  <circle cx="456" cy="412" r="18" fill="#ffffff" />
+  <circle cx="546" cy="412" r="18" fill="#ffffff" />
+
+  <!-- Left Circuit Nodes (amber) -->
+  <line x1="412" y1="494" x2="314" y2="430" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="314" cy="430" r="13" fill="#f59e0b" />
+  <line x1="412" y1="494" x2="328" y2="570" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="328" cy="570" r="13" fill="#f59e0b" />
+  <circle cx="412" cy="494" r="16" fill="#f59e0b" />
+
+  <!-- Top-Right Circuit Node (amber) -->
+  <line x1="576" y1="364" x2="652" y2="288" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="576" cy="364" r="15" fill="#f59e0b" />
+  <circle cx="652" cy="288" r="15" fill="#f59e0b" />
+  <circle cx="608" cy="282" r="7" fill="#f59e0b" />
+  <circle cx="656" cy="336" r="7" fill="#f59e0b" />
+
+  <!-- Right Circuit Node (white) -->
+  <line x1="572" y1="518" x2="688" y2="404" stroke="#ffffff" stroke-width="10" stroke-linecap="round" />
+  <circle cx="606" cy="484" r="14" fill="#ffffff" />
+  <circle cx="688" cy="404" r="12" fill="#ffffff" />
+  <circle cx="520" cy="520" r="8" fill="#ffffff" />
+  <circle cx="608" cy="520" r="8" fill="#ffffff" />
+
+  <!-- Bottom-Right Circuit Node (amber) -->
+  <path d="M 556 588 C 566 588 570 578 570 564 L 570 520" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" />
+  <circle cx="570" cy="520" r="15" fill="#f59e0b" />
+  <circle cx="562" cy="472" r="7" fill="#f59e0b" />
+
+  <!-- MOTE Wordmark -->
+  <g transform="translate(0, 12)">
+    <!-- M -->
+    <path d="M 326 720 L 326 636 L 366 686 L 406 636 L 406 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="358" y="714" width="16" height="16" fill="#f59e0b" />
+
+    <!-- O -->
+    <circle cx="486" cy="678" r="42" fill="none" stroke="#ffffff" stroke-width="16" />
+
+    <!-- T -->
+    <path d="M 548 636 L 584 636 M 584 636 L 584 720" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" />
+    <rect x="596" y="628" width="16" height="16" fill="#f59e0b" />
+
+    <!-- E -->
+    <path d="M 692 636 L 644 636 L 644 720 L 692 720 M 644 678 L 680 678" fill="none" stroke="#ffffff" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter" />
+    <rect x="676" y="670" width="16" height="16" fill="#f59e0b" />
+  </g>
+</svg>

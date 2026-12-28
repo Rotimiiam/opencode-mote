@@ -2681,191 +2681,311 @@ module.exports = plugin.defineWindow((ctx) => {
     return shapes;
   }
 
-  function moteLogoShapes(mode, tSec) {
-    const s = [];
-    const phase = tSec || 0;
-    let dx = 0;
-    let dy = 0;
-    let sx = 1;
-    let sy = 1;
-    let base = AMO.amber;
-    let hi = "#FDE68A";
-    let glow = blobAlpha(AMO.amber, 0.35);
+  function lerpKeys(keys, p) {
+    for (let i = 1; i < keys.length; i++) {
+      if (p <= keys[i][0]) {
+        const a = keys[i - 1];
+        const b = keys[i];
+        const f = (p - a[0]) / Math.max(1e-6, b[0] - a[0]);
+        return a.slice(1).map((v, j) => v + (b[j + 1] - v) * f);
+      }
+    }
+    return keys[keys.length - 1].slice(1);
+  }
 
+  // Stitch title-bar logo animations (moteLogoFloat / moteIdleFloat / logoCelebrateHop / errorLogoJitter).
+  function logoAnim(mode, tSec) {
+    const t = tSec || 0;
+    const loop = (dur, off) => ((((t / dur) + (off || 0)) % 1) + 1) % 1;
     if (mode === "working") {
-      dy = Math.sin(phase * 2.6) * -1.4;
-      sx = 1 + Math.sin(phase * 2.6) * 0.05;
-      sy = 1 - Math.sin(phase * 2.6) * 0.05;
-      base = AMO.emerald;
-      hi = "#A7F3D0";
-      glow = blobAlpha(AMO.emerald, 0.35);
-    } else if (mode === "completed") {
-      dy = -Math.abs(Math.sin(phase * 3.4)) * 2.0;
-      sx = 1 + Math.cos(phase * 3.4) * 0.05;
-      sy = 1 - Math.cos(phase * 3.4) * 0.05;
-      base = AMO.emerald;
-      hi = "#FDE68A";
-      glow = blobAlpha(AMO.emerald, 0.42);
-    } else if (mode === "error") {
-      const step = Math.floor(phase * 12) % 8;
-      dx = [-1, 1, -1.2, 0.8, 0, -1, 1, 0][step] * 0.8;
-      dy = [0.6, -0.6, -0.8, 0.6, 0, 0.3, -0.5, 0][step] * 0.8;
-      base = AMO.red;
-      hi = "#FCA5A5";
-      glow = blobAlpha(AMO.red, 0.45);
-    } else {
-      dy = Math.sin(phase * 1.85) * -1.2;
-      sx = 1 + Math.sin(phase * 1.85) * 0.03;
-      sy = 1 - Math.sin(phase * 1.85) * 0.03;
-      base = AMO.amber;
-      hi = "#FDE68A";
-      glow = blobAlpha(AMO.amber, 0.32);
+      const p = loop(2.4);
+      const [y, sx, sy] = lerpKeys([[0, 0, 1, 1], [0.25, -2.5, 0.96, 1.05], [0.5, 0, 1.06, 0.94], [0.75, -1.5, 0.98, 1.03], [1, 0, 1, 1]], p);
+      return { x: 0, y, scale: Math.sqrt(sx * sy), rotate: 0 };
     }
-
-    const cx = 14 + dx;
-    const cy = 14.5 + dy;
-    const rx = 8.4 * sx;
-    const ry = 7.8 * sy;
-    s.push({ kind: "polygon", points: canvasEllipse(cx, cy, rx * 1.38, ry * 1.38, 16), fill: glow });
-    s.push({ kind: "polygon", points: canvasEllipse(cx, cy, rx, ry, 18), fill: base });
-    s.push({ kind: "polygon", points: canvasEllipse(cx - rx * 0.28, cy - ry * 0.32, rx * 0.4, ry * 0.24, 12), fill: blobAlpha(hi, 0.65) });
+    if (mode === "completed") {
+      const p = loop(2.2);
+      const [y, s, rot] = lerpKeys([[0, 0, 1, 0], [0.25, -4, 1.06, -6], [0.5, 0, 0.98, 4], [0.75, -3, 1.05, 5], [1, 0, 1, 0]], p);
+      return { x: 0, y, scale: s, rotate: rot };
+    }
     if (mode === "error") {
-      s.push({ kind: "line", from: [cx - 4.2, cy - 1.6], to: [cx - 1.6, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
-      s.push({ kind: "line", from: [cx - 1.6, cy - 1.6], to: [cx - 4.2, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
-      s.push({ kind: "line", from: [cx + 1.6, cy - 1.6], to: [cx + 4.2, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
-      s.push({ kind: "line", from: [cx + 4.2, cy - 1.6], to: [cx + 1.6, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
-    } else if (mode === "idle") {
-      s.push({ kind: "line", from: [cx - 4.3, cy + 0.2], to: [cx - 1.5, cy + 0.2], color: "#1C1206", width: 1.5, cap: "round" });
-      s.push({ kind: "line", from: [cx + 1.5, cy + 0.2], to: [cx + 4.3, cy + 0.2], color: "#1C1206", width: 1.5, cap: "round" });
-      s.push({ kind: "circle", center: [cx - 5.2, cy + 2.4], radius: 1.4, fill: "#F472B666" });
-      s.push({ kind: "circle", center: [cx + 5.2, cy + 2.4], radius: 1.4, fill: "#F472B666" });
-    } else {
-      s.push({ kind: "circle", center: [cx - 2.9, cy - 0.3], radius: 1.35, fill: "#062116" });
-      s.push({ kind: "circle", center: [cx + 2.9, cy - 0.3], radius: 1.35, fill: "#062116" });
-      s.push({ kind: "circle", center: [cx - 3.3, cy - 0.8], radius: 0.48, fill: "#FFFFFF" });
-      s.push({ kind: "circle", center: [cx + 2.5, cy - 0.8], radius: 0.48, fill: "#FFFFFF" });
-      s.push({ kind: "circle", center: [cx - 5.1, cy + 2.2], radius: 1.35, fill: "#F9A8D477" });
-      s.push({ kind: "circle", center: [cx + 5.1, cy + 2.2], radius: 1.35, fill: "#F9A8D477" });
+      const p = loop(1.1);
+      // errorLogoJitter 1.1s steps(2, end): snap between keyframes.
+      const K = [
+        [0, 0, 0, 1, 0],
+        [0.12, -1.5, 1, 1.04, -2],
+        [0.24, 1.5, -1, 0.97, 2],
+        [0.36, -1, -1.5, 1.05, -1.5],
+        [0.48, 1.5, 1, 0.98, 1.5],
+        [0.6, 0, 0, 1.02, 0],
+        [0.72, -1.5, 0.5, 1.06, -2.5],
+        [0.84, 1, -1, 0.98, 1],
+        [1, 0, 0, 1, 0],
+      ];
+      let v = K[K.length - 1];
+      for (let i = 1; i < K.length; i++) {
+        if (p < K[i][0]) { v = K[i]; break; }
+      }
+      return { x: v[1], y: v[2], scale: v[3], rotate: v[4] };
     }
-    return s;
+    // idle: moteIdleFloat 3.4s
+    const p = loop(3.4);
+    const [y, sx, sy] = lerpKeys([[0, 0, 1, 1], [0.5, -2.5, 1.05, 0.95], [1, 0, 1, 1]], p);
+    return { x: 0, y, scale: Math.sqrt(sx * sy), rotate: 0 };
   }
 
-  function titleBarBeam(shapes, xStart, width, h, skew, color) {
-    shapes.push({
-      kind: "polygon",
-      points: [
-        [xStart + skew, 0],
-        [xStart + width + skew, 0],
-        [xStart + width - skew, h],
-        [xStart - skew, h],
-      ],
-      fill: color,
-    });
-  }
-
+  // Exact Stitch title-bar backgrounds (running / idle / completed / error).
   function titleBarBgShapes(mode, tSec) {
     const W = 400;
     const H = 44;
     const t = tSec || 0;
     const s = [];
-    const baseBg = mode === "idle" ? "#09060E" : "#000000";
-    s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: baseBg });
+    const EM = "#10B981";
+    const AM = "#F59E0B";
+    const VI = "#8B5CF6";
+    const RD = "#EF4444";
+    const smooth = (x) => x * x * (3 - 2 * x);
+    const tri = (p) => (p < 0.5 ? smooth(p * 2) : smooth((1 - p) * 2));
+    const loop = (dur, off) => ((((t / dur) + (off || 0)) % 1) + 1) % 1;
+    const snap = (keys, p) => {
+      let v = keys[keys.length - 1];
+      for (let i = 1; i < keys.length; i++) if (p < keys[i][0]) { v = keys[i]; break; }
+      return v;
+    };
 
-    if (mode === "idle") {
-      const x1 = W * (0.28 + Math.sin(t * 0.55) * 0.22);
-      const x2 = W * (0.72 - Math.sin(t * 0.48) * 0.22);
-      s.push({ kind: "polygon", points: canvasEllipse(x1, H * 0.52, 165, 38, 22), fill: blobAlpha(AMO.amber, 0.22) });
-      s.push({ kind: "polygon", points: canvasEllipse(x2, H * 0.48, 160, 36, 22), fill: blobAlpha(AMO.violet, 0.24) });
-      s.push({ kind: "polygon", points: canvasEllipse(x1 + 30, H * 0.5, 92, 24, 18), fill: blobAlpha(AMO.amber, 0.20) });
-      s.push({ kind: "polygon", points: canvasEllipse(x2 - 20, H * 0.5, 88, 22, 18), fill: blobAlpha(AMO.violet, 0.20) });
-      const sx = ((t * 58) % (W + 180)) - 90;
-      titleBarBeam(s, sx, 76, H, 14, blobAlpha(AMO.amber, 0.16));
-      const embers = [
-        [0.16, 0.0, AMO.amber, 2.2],
-        [0.38, 0.9, "#C4B5FD", 1.7],
-        [0.56, 1.7, "#FBBF24", 2.2],
-        [0.72, 2.4, AMO.amber, 1.7],
-        [0.86, 1.2, "#A78BFA", 2.1],
-      ];
-      embers.forEach(([xf, delay, col, r]) => {
-        const p = ((t * 0.34 + delay) % 1 + 1) % 1;
-        const alpha = p < 0.25 ? p / 0.25 : p > 0.75 ? (1 - p) / 0.25 : 1;
-        const ex = W * xf + p * 18;
-        const ey = H - 3 - p * 34;
-        s.push({ kind: "circle", center: [ex, ey], radius: r * (0.7 + p * 0.45), fill: blobAlpha(col, 0.85 * alpha) });
-      });
-    } else if (mode === "completed") {
-      const w1 = W * (0.3 + Math.sin(t * 0.85) * 0.22);
-      const w2 = W * (0.7 - Math.sin(t * 0.75) * 0.22);
-      s.push({ kind: "polygon", points: canvasEllipse(w1, H * 0.52, 175, 40, 22), fill: blobAlpha(AMO.emerald, 0.26) });
-      s.push({ kind: "polygon", points: canvasEllipse(w2, H * 0.48, 155, 34, 22), fill: blobAlpha(AMO.amber, 0.22) });
-      const b1 = ((t * 115) % (W + 220)) - 110;
-      const b2 = (((t + 1.4) * 90) % (W + 220)) - 110;
-      titleBarBeam(s, b1, 86, H, 16, blobAlpha(AMO.emerald, 0.24));
-      titleBarBeam(s, b2, 66, H, 16, blobAlpha(AMO.amber, 0.18));
-      const sparkles = [
-        [0.14, 0.0, AMO.emerald, 2.5],
-        [0.28, 0.45, AMO.amber, 2.0],
-        [0.48, 0.9, AMO.amber, 2.8],
-        [0.65, 1.35, AMO.emerald, 2.1],
-        [0.82, 1.75, AMO.emerald, 2.5],
-      ];
-      sparkles.forEach(([xf, delay, col, r]) => {
-        const p = ((t * 0.55 + delay) % 1 + 1) % 1;
-        const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
-        const sx = W * xf + Math.sin(t * 2 + delay * 5) * 5;
-        const sy = H - 3 - p * 36;
-        s.push({ kind: "polygon", points: starPoints(sx, sy, r * 1.4, r * 0.55), fill: blobAlpha(col, 0.9 * alpha) });
-      });
-    } else if (mode === "error") {
-      const pulse = 0.7 + 0.3 * Math.sin(t * 4.5);
-      const shift = Math.sin(t * 4.5) * 24;
-      s.push({ kind: "polygon", points: canvasEllipse(W * 0.18 + shift, H * 0.5, 150, 42, 22), fill: blobAlpha(AMO.red, 0.30 * pulse) });
-      s.push({ kind: "polygon", points: canvasEllipse(W * 0.82 - shift, H * 0.5, 145, 40, 22), fill: blobAlpha(AMO.amber, 0.22 * pulse) });
-      const scan = ((t * 175) % (W + 180)) - 90;
-      titleBarBeam(s, scan, 110, H, 14, blobAlpha(AMO.red, 0.18));
-      const flash = Math.floor(t * 9) % 17 === 0;
-      if (flash) {
-        s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: blobAlpha(AMO.red, 0.12) });
-      }
-    } else {
-      // running / working
-      const w1 = W * (0.28 + Math.sin(t * 1.1) * 0.24);
-      const w2 = W * (0.72 - Math.cos(t * 0.9) * 0.22);
-      s.push({ kind: "polygon", points: canvasEllipse(w1, H * 0.5, 175, 40, 22), fill: blobAlpha(AMO.emerald, 0.28) });
-      s.push({ kind: "polygon", points: canvasEllipse(w2, H * 0.52, 160, 36, 22), fill: blobAlpha(AMO.amber, 0.22) });
-      for (let gx = 20; gx < W; gx += 28) {
-        s.push({ kind: "line", from: [gx, 0], to: [gx, H], color: "#10B98114", width: 1 });
-      }
-      s.push({ kind: "line", from: [0, H * 0.5], to: [W, H * 0.5], color: "#10B98118", width: 1 });
-      const b1 = ((t * 135) % (W + 240)) - 120;
-      const b2 = (((t + 1.15) * 95) % (W + 240)) - 120;
-      titleBarBeam(s, b1, 92, H, 16, blobAlpha(AMO.emerald, 0.28));
-      titleBarBeam(s, b2, 74, H, 16, blobAlpha(AMO.amber, 0.22));
-      const pts = [
-        [0.24, 0.0, AMO.emerald, 2.2],
-        [0.42, 0.55, AMO.amber, 1.7],
-        [0.58, 1.05, AMO.emerald, 2.2],
-        [0.71, 1.45, AMO.amber, 1.7],
-      ];
-      pts.forEach(([xf, delay, col, r]) => {
-        const p = ((t * 0.62 + delay) % 1 + 1) % 1;
-        const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
-        const px = W * xf;
-        const py = H * 0.75 - p * 26;
-        s.push({ kind: "circle", center: [px, py], radius: r, fill: blobAlpha(col, 0.9 * alpha) });
+    // Skewed diagonal beam: CSS translateX + skewX(deg) + 90deg gradient.
+    function beam(x, width, skewDeg, stops) {
+      const shift = H * Math.tan((skewDeg * Math.PI) / 180);
+      s.push({
+        kind: "polygon",
+        points: [[x, 0], [x + width, 0], [x + width + shift, H], [x + shift, H]],
+        gradient: { kind: "linear", from: [x, 0], to: [x + width, 0], stops: stopsOf(stops) },
       });
     }
+
+    // CSS linear-gradient(115deg, ...) with background-size: 260% 260% and background-position 0% → 100% → 0%.
+    function wave115(stops, dur) {
+      const a = tri(loop(dur));
+      const ang = (115 * Math.PI) / 180;
+      const dx = Math.sin(ang);
+      const dy = -Math.cos(ang);
+      const baseLen = Math.abs(W * dx) + Math.abs(H * dy);
+      const span = baseLen * 2.6;
+      const slide = 1.6 * a * baseLen;
+      const cx = W / 2 - dx * slide;
+      const cy = H / 2 - dy * slide;
+      s.push({
+        kind: "rect", x: 0, y: 0, w: W, h: H,
+        gradient: {
+          kind: "linear",
+          from: [cx - (dx * span) / 2, cy - (dy * span) / 2],
+          to: [cx + (dx * span) / 2, cy + (dy * span) / 2],
+          stops: stopsOf(stops),
+        },
+      });
+    }
+
+    function radialBlob(cx, cy, r, stops) {
+      s.push({
+        kind: "circle", center: [cx, cy], radius: r,
+        gradient: { kind: "radial", center: [cx, cy], radius: r, stops: stopsOf(stops) },
+      });
+    }
+
+    if (mode === "idle") {
+      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#09060E" });
+      // aurora-wave-1 (6.5s): amber @ 28%/50% + violet @ 75%/45% (opacity-75)
+      const a1 = tri(loop(6.5));
+      const d1x = W * (-0.22 + 0.40 * a1);
+      const d1y = H * (-0.10 + 0.22 * a1);
+      const k1 = 1 + 0.18 * a1;
+      radialBlob(W * 0.28 + d1x, H * 0.5 + d1y, 175 * k1, [[0, blobAlpha(AM, 0.72 * 0.75)], [0.45, blobAlpha(AM, 0.18 * 0.75)], [0.72, blobAlpha(AM, 0)]]);
+      radialBlob(W * 0.75 + d1x, H * 0.45 + d1y, 150 * k1, [[0, blobAlpha(VI, 0.68 * 0.75)], [0.65, blobAlpha(VI, 0)]]);
+      // aurora-wave-2 (8s): violet @ 70%/55% + amber @ 25%/60% (opacity-70)
+      const a2 = tri(loop(8));
+      const d2x = W * (0.20 - 0.40 * a2);
+      const d2y = H * (0.10 - 0.22 * a2);
+      const k2 = 1.1 - 0.15 * a2;
+      radialBlob(W * 0.70 + d2x, H * 0.55 + d2y, 155 * k2, [[0, blobAlpha(VI, 0.75 * 0.70)], [0.45, blobAlpha(VI, 0.20 * 0.70)], [0.70, blobAlpha(VI, 0)]]);
+      radialBlob(W * 0.25 + d2x, H * 0.60 + d2y, 140 * k2, [[0, blobAlpha(AM, 0.55 * 0.70)], [0.60, blobAlpha(AM, 0)]]);
+      // light-streak 4.2s ease-in-out: translateX(-140% → 260%) skewX(-24deg)
+      const sw = W * 0.233;
+      const lp = loop(4.2);
+      const lx = sw * (-1.4 + 4.0 * smooth(lp));
+      const lop = lp < 0.2 ? smooth(lp / 0.2) * 0.85 : lp < 0.8 ? 0.85 : smooth((1 - lp) / 0.2) * 0.85;
+      beam(lx, sw, -24, [[0, blobAlpha(AM, 0)], [0.5, blobAlpha(AM, 0.35 * lop)], [1, blobAlpha(AM, 0)]]);
+      // 5 drifting embers (emberDrift 3.6s ease-out)
+      const embers = [
+        [0.16, 4, AM, 3.0, 0],
+        [0.38, 2, "#C4B5FD", 2.0, 0.9],
+        [0.56, 4, "#FBBF24", 3.0, 1.7],
+        [0.72, 2, AM, 2.0, 2.4],
+        [0.86, 4, "#A78BFA", 3.0, 1.2],
+      ];
+      const eo = (p) => (p <= 0 ? 0 : 1 - (1 - p) * (1 - p));
+      embers.forEach(([fx, bottom, col, r, delay]) => {
+        const p = loop(3.6, -delay / 3.6);
+        const pe = eo(p);
+        const tx = 18 * pe;
+        const ty = 14 - 40 * pe;
+        const sc = 0.6 + 0.55 * pe;
+        const op = p < 0.25 ? p / 0.25 : p < 0.75 ? 1 - 0.15 * ((p - 0.25) / 0.5) : 0.85 * (1 - (p - 0.75) / 0.25);
+        const x = W * fx + tx;
+        const y = H - bottom - r + ty;
+        s.push({ kind: "circle", center: [x, y], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
+      });
+      return s;
+    }
+
+    if (mode === "completed") {
+      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
+      // titlebar-celebrate-waves (115deg, 260% size, titleWaveSweep 4.5s)
+      wave115([
+        [0, blobAlpha(EM, 0.28)],
+        [0.25, blobAlpha(AM, 0.22)],
+        [0.5, blobAlpha(EM, 0.36)],
+        [0.75, blobAlpha(AM, 0.28)],
+        [1, blobAlpha(EM, 0.28)],
+      ], 4.5);
+      // energy beams: diagonalBeam 2.8s linear infinite, beam2 delayed 1.4s
+      const b1w = W * 0.32;
+      const p1 = loop(2.8);
+      const o1 = p1 < 0.2 ? (p1 / 0.2) * 0.85 : p1 < 0.8 ? 0.85 : Math.max(0, (1 - p1) / 0.2) * 0.85;
+      beam(b1w * (-1.4 + 4.8 * p1), b1w, -24, [[0, blobAlpha(EM, 0)], [0.35, blobAlpha(EM, 0.45 * o1)], [0.55, blobAlpha(AM, 0.55 * o1)], [1, blobAlpha(AM, 0)]]);
+      const b2w = W * 0.24;
+      const p2 = loop(2.8, -1.4 / 2.8);
+      const o2 = p2 < 0.2 ? (p2 / 0.2) * 0.85 : p2 < 0.8 ? 0.85 : Math.max(0, (1 - p2) / 0.2) * 0.85;
+      beam(b2w * (-1.4 + 4.8 * p2), b2w, -24, [[0, blobAlpha(AM, 0)], [0.45, blobAlpha(AM, 0.45 * o2)], [0.65, blobAlpha(EM, 0.5 * o2)], [1, blobAlpha(EM, 0)]]);
+      // 5 rising sparkles (sparkleRise 2.2s ease-out)
+      const sparkles = [
+        [0.14, 4, EM, 3.0, 0],
+        [0.28, 2, AM, 2.0, 0.45],
+        [0.48, 6, AM, 3.0, 0.9],
+        [0.65, 3, EM, 2.0, 1.35],
+        [0.82, 5, EM, 3.0, 1.75],
+      ];
+      sparkles.forEach(([fx, bottom, col, r, delay]) => {
+        const p = loop(2.2, -delay / 2.2);
+        const [yOff, sc, op] = lerpKeys([
+          [0, 18, 0.4, 0],
+          [0.3, 4, 1.1, 1],
+          [0.8, -14.57, 0.671, 0.85],
+          [1, -22, 0.5, 0],
+        ], p);
+        s.push({ kind: "circle", center: [W * fx, H - bottom - r + yOff], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
+      });
+      return s;
+    }
+
+    if (mode === "error") {
+      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
+      // error-wave-bg 1.4s ease-in-out (errorWavePulse): opacity .65→1, translateX -8%→8%, scale 1→1.08
+      const ep = tri(loop(1.4));
+      const eOp = 0.65 + 0.35 * ep;
+      const eTx = W * (-0.08 + 0.16 * ep);
+      const eSc = 1 + 0.08 * ep;
+      const eCx = W / 2;
+      const [sx0, sy0] = [W * 0.18, H * 0.5];
+      const [sx1, sy1] = [W * 0.82, H * 0.5];
+      const c1x = eCx + (sx0 - eCx) * eSc + eTx;
+      const c2x = eCx + (sx1 - eCx) * eSc + eTx;
+      s.push({
+        kind: "rect", x: 0, y: 0, w: W, h: H,
+        gradient: {
+          kind: "linear", from: [0, 0], to: [W, 0],
+          stops: stopsOf([
+            [0, blobAlpha(RD, 0.22 * eOp)],
+            [0.5, blobAlpha(AM, 0.16 * eOp)],
+            [1, blobAlpha(RD, 0.24 * eOp)],
+          ]),
+        },
+      });
+      s.push({
+        kind: "circle", center: [c1x, H / 2], radius: 190 * eSc,
+        gradient: { kind: "radial", center: [c1x, H / 2], radius: 190 * eSc, stops: stopsOf([[0, blobAlpha(RD, 0.42 * eOp)], [0.55, blobAlpha(RD, 0)]]) },
+      });
+      s.push({
+        kind: "circle", center: [c2x, H / 2], radius: 190 * eSc,
+        gradient: { kind: "radial", center: [c2x, H / 2], radius: 190 * eSc, stops: stopsOf([[0, blobAlpha(AM, 0.34 * eOp)], [0.55, blobAlpha(AM, 0)]]) },
+      });
+      // error-scanline: 1.15s linear infinite, left half element translateX(-100%→220%) skewX(-18deg)
+      const scanW = W * 0.5;
+      const esp = loop(1.15);
+      const ex = scanW * (-1.0 + 3.2 * esp);
+      beam(ex, scanW, -18, [[0, blobAlpha(RD, 0)], [0.45, blobAlpha(RD, 0.55)], [0.5, blobAlpha(AM, 0.65)], [0.55, blobAlpha(RD, 0.55)], [1, blobAlpha(RD, 0)]]);
+      // error-glitch-flash 1.8s steps(1, end) — repeating horizontal stripes red 2px / 3px gaps
+      const gp = (t % 1.8) / 1.8;
+      const [gOp, gDx] = gp >= 0.86 && gp < 0.88 ? [0.85, 2] : gp >= 0.88 && gp < 0.9 ? [0.15, -2] : gp >= 0.9 && gp < 0.92 ? [0.9, 1] : [0, 0];
+      if (gOp > 0) {
+        for (let y = 0; y < H; y += 5) {
+          s.push({ kind: "rect", x: gDx, y, w: W, h: 2, fill: blobAlpha(RD, 0.28 * gOp) });
+        }
+      }
+      return s;
+    }
+
+    // running / working
+    s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
+    wave115([
+      [0, "#000000F2"],
+      [0.22, blobAlpha(EM, 0.32)],
+      [0.45, blobAlpha(AM, 0.28)],
+      [0.68, blobAlpha(EM, 0.36)],
+      [0.85, blobAlpha(AM, 0.22)],
+      [1, "#000000F2"],
+    ], 4.5);
+    // running-grid-lines: 16px grid, gridScroll 2.2s linear (bg-position 0 0 → 24px 12px)
+    const gx = ((t * 24) / 2.2) % 16;
+    const gy = ((t * 12) / 2.2) % 16;
+    for (let x = -16 + gx; x < W; x += 16) {
+      s.push({ kind: "line", from: [x, 0], to: [x, H], color: blobAlpha(EM, 0.18 * 0.75), width: 1 });
+    }
+    for (let y = -16 + gy; y < H; y += 16) {
+      s.push({ kind: "line", from: [0, y], to: [W, y], color: blobAlpha(AM, 0.14 * 0.75), width: 1 });
+    }
+    // energy beams: emerald 2.6s, amber 3.4s delay 1.1s; translateX(-140% → 340%) skewX(-24deg)
+    const bw1 = W * 0.233;
+    const bp1 = smooth(loop(2.6));
+    beam(bw1 * (-1.4 + 4.8 * bp1), bw1, -24, [[0, blobAlpha(EM, 0)], [0.5, blobAlpha(EM, 0.55)], [1, blobAlpha(EM, 0)]]);
+    const bw2 = W * 0.20;
+    const bp2 = smooth(loop(3.4, -1.1 / 3.4));
+    beam(bw2 * (-1.4 + 4.8 * bp2), bw2, -24, [[0, blobAlpha(AM, 0)], [0.5, blobAlpha(AM, 0.45)], [1, blobAlpha(AM, 0)]]);
+    // 4 floating particles (particleFloat 2s ease-in-out)
+    const pts = [
+      [0.24, 0.65, EM, 3.0, 0],
+      [0.42, 0.72, AM, 2.0, 0.55],
+      [0.58, 0.60, EM, 3.0, 1.05],
+      [0.71, 0.70, AM, 2.0, 1.45],
+    ];
+    pts.forEach(([fx, fy, col, r, delay]) => {
+      const p = loop(2.0, -delay / 2.0);
+      const [yOff, sc, op] = lerpKeys([[0, 8, 0.7, 0], [0.3, 0.6, 0.85, 1], [0.7, -7, 1.06, 0.9], [1, -14, 1.2, 0]], p);
+      s.push({ kind: "circle", center: [W * fx + r, H * fy + r + yOff], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
+    });
     return s;
   }
 
-  function statusPingShapes(color, tSec, speed) {
-    const p = (((tSec || 0) * (speed || 0.9)) % 1 + 1) % 1;
-    const outerR = 3 + p * 3.6;
-    const alpha = Math.max(0, (1 - p) * 0.85);
+  // Status pill dot: animate-ping (running/completed), idleDotPulse (idle), fast ping (error).
+  function statusPingShapes(color, mode, tSec) {
+    const t = tSec || 0;
+    const cx = 8;
+    const cy = 8;
+    const core = 4;
+    if (mode === "idle") {
+      const p = ((t / 2.4) % 1 + 1) % 1;
+      const a = p < 0.5 ? p * 2 : (1 - p) * 2;
+      const sc = 0.9 + 0.35 * a;
+      return [
+        { kind: "circle", center: [cx, cy], radius: 9 + 3 * a, fill: blobAlpha(color, 0.25 + 0.2 * a) },
+        { kind: "circle", center: [cx, cy], radius: core * sc, fill: blobAlpha(color, 0.65 + 0.35 * a) },
+      ];
+    }
+    const dur = mode === "error" ? 0.75 : 1.0;
+    const p = ((t / dur) % 1 + 1) % 1;
+    const ringR = core * (1 + p);
+    const ringA = (mode === "error" ? 0.85 : 0.75) * (1 - p);
     return [
-      { kind: "circle", center: [7, 7], radius: outerR, fill: blobAlpha(color, alpha * 0.55) },
-      { kind: "circle", center: [7, 7], radius: 3.1, fill: color },
+      { kind: "circle", center: [cx, cy], radius: ringR, fill: blobAlpha(color, ringA) },
+      { kind: "circle", center: [cx, cy], radius: core, fill: color },
     ];
   }
 
@@ -3071,17 +3191,21 @@ module.exports = plugin.defineWindow((ctx) => {
     const tSec = !reducedMotion && !paused ? now / 1000 : 0;
     const headerBorder =
       mode === "error"
-        ? blobAlpha(AMO.red, 0.65)
+        ? blobAlpha(AMO.red, 0.6)
         : mode === "idle"
-          ? blobAlpha(AMO.amber, 0.48)
-          : blobAlpha(AMO.emerald, 0.55);
+          ? blobAlpha(AMO.amber, 0.4)
+          : blobAlpha(AMO.emerald, 0.5);
     const logoBorder =
       mode === "error"
-        ? blobAlpha(AMO.red, 0.82)
+        ? blobAlpha(AMO.red, 0.8)
         : mode === "completed"
-          ? blobAlpha(AMO.emerald, 0.65)
-          : blobAlpha(AMO.amber, 0.65);
+          ? blobAlpha(AMO.emerald, 0.6)
+          : blobAlpha(AMO.amber, 0.6);
     const pillColor = mode === "error" ? AMO.red : mode === "idle" ? AMO.amber : AMO.emerald;
+    const pillBorder =
+      mode === "error" ? blobAlpha(AMO.red, 0.7) : mode === "idle" ? blobAlpha(AMO.amber, 0.6) : pillColor;
+    const pillFill = mode === "error" ? "#0A0A0AE6" : "#000000D9";
+    const logoA = logoAnim(mode, tSec);
     const header = ui.box(
       {
         key: "sb-amo-head",
@@ -3108,7 +3232,7 @@ module.exports = plugin.defineWindow((ctx) => {
             w: "full",
             h: "full",
             pin: { left: 0, top: 0, right: 0, bottom: 0 },
-            px: 10,
+            px: 12,
             gap: 10,
             align: "center",
           },
@@ -3118,20 +3242,23 @@ module.exports = plugin.defineWindow((ctx) => {
                 key: "sb-amo-logo-frame",
                 w: 28,
                 h: 28,
-                radius: 7,
+                radius: 8,
                 fill: "#000000",
                 border: logoBorder,
+                clip: true,
                 align: "center",
                 justify: "center",
+                offset: { x: logoA.x, y: logoA.y },
+                scale: logoA.scale,
+                rotate: logoA.rotate,
               },
               [
-                ui.canvas({
-                  key: "sb-amo-logo",
+                ui.image({
+                  key: "sb-amo-logo-img",
+                  src: "assets/mote-logo.svg",
                   w: 26,
                   h: 26,
-                  viewBox: [28, 28],
-                  shapes: moteLogoShapes(mode, tSec),
-                  role: "presentation",
+                  fit: "cover",
                 }),
               ],
             ),
@@ -3139,24 +3266,24 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.row(
               {
                 key: "sb-amo-status-pill",
-                gap: 6,
+                gap: 8,
                 align: "center",
-                px: 9,
+                px: 10,
                 py: 4,
-                fill: "#000000D9",
-                border: blobAlpha(pillColor, mode === "error" ? 0.72 : mode === "idle" ? 0.55 : 0.9),
+                fill: pillFill,
+                border: pillBorder,
                 radius: 6,
               },
               [
                 ui.canvas({
                   key: "sb-amo-status-ping",
-                  w: 14,
-                  h: 14,
-                  viewBox: [14, 14],
-                  shapes: statusPingShapes(pillColor, tSec, mode === "error" ? 1.4 : mode === "idle" ? 0.55 : 0.95),
+                  w: 16,
+                  h: 16,
+                  viewBox: [16, 16],
+                  shapes: statusPingShapes(pillColor, mode, tSec),
                   role: "presentation",
                 }),
-                ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 650, color: pillColor }),
+                ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 600, color: pillColor, mono: true }),
               ],
             ),
           ],

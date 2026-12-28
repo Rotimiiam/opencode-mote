@@ -28,6 +28,7 @@ const fakeUi = {
   divider: (props) => node("divider", props),
   badge: (props) => node("badge", props),
   icon: (name, props) => node("icon", { name, ...(props || {}) }),
+  image: (props, fallback) => node("image", props || {}, fallback ? (Array.isArray(fallback) ? fallback : [fallback]) : []),
 };
 
 const origLoad = Module._load;
@@ -147,8 +148,8 @@ function findRefreshButton(tree) {
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
   const headBg = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-head-bg")[0];
   assert.ok(headBg && headBg.props.shapes.length > 8, "animated title bar background rendered");
-  const logo = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-logo")[0];
-  assert.ok(logo && logo.props.shapes.length > 5, "framed Mote logo rendered");
+  const logo = walk(treeWorking, (n) => n.kind === "image" && n.props.key === "sb-amo-logo-img")[0];
+  assert.ok(logo && String(logo.props.src || "").includes("mote-logo.svg"), "framed Mote logo image rendered");
   const statusPing = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-status-ping")[0];
   assert.ok(statusPing && statusPing.props.shapes.length === 2, "status ping ring rendered");
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Mote").length, 1, "single Mote title");
