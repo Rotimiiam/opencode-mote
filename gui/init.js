@@ -8,7 +8,7 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const ANIM_INTERVAL_MS = 90;
+const ANIM_INTERVAL_MS = 16;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
 
@@ -2007,7 +2007,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : blobHome(idx);
     const depthScale = Number.isFinite(blob.depthScale) ? blob.depthScale : 1;
     const sq = Number.isFinite(blob.squeeze) ? blob.squeeze : 0;
-    const scale = (idx === 6 ? 0.9 : 0.96) * depthScale;
+    const scale = (idx === 6 ? 1.12 : 1.2) * depthScale;
     const bounceOffset = Number.isFinite(blob.bounceOffset) ? blob.bounceOffset : 0;
 
     let dx = 0;
@@ -2107,22 +2107,21 @@ module.exports = plugin.defineWindow((ctx) => {
       " C " + D(51, 51) + " " + D(43, 55) + " " + D(32, 55) +
       " C " + D(21, 55) + " " + D(13, 51) + " " + D(12, 40) + " Z";
 
+    // Crisp flat fill like Stitch's SVG blob.
     shapes.push({
       kind: "path",
       d: bodyD,
-      gradient: {
-        kind: "radial",
-        center: p(24, 22),
-        radius: 46 * sx,
-        stops: [
-          { offset: 0, color: st.hi },
-          { offset: 0.5, color: st.base },
-          { offset: 1, color: st.dark },
-        ],
-      },
+      fill: st.base,
       stroke: st.hi,
-      strokeWidth: 1.4,
+      strokeWidth: 1.5,
       join: "round",
+    });
+    shapes.push({
+      kind: "path",
+      d: "M " + D(16, 43) + " C " + D(19, 51) + " " + D(27, 55) + " " + D(32, 55),
+      stroke: blobAlpha(st.hi, 0.45),
+      strokeWidth: 2.0 * sx,
+      cap: "round",
     });
 
     shapes.push({
@@ -2308,9 +2307,9 @@ module.exports = plugin.defineWindow((ctx) => {
       const yDist = yy < ry0 ? ry0 - yy : yy > ry1 ? yy - ry1 : 0;
       const xDist = b.x < 0 ? -b.x : b.x > PANEL_W ? b.x - PANEL_W : 0;
       const d = Math.hypot(xDist, yDist);
-      if (d < 26) {
-        const stuckBoost = String(b.state) === "error" ? 1.15 : 0.75;
-        const prox = Math.max(0, 1 - d / 26) * stuckBoost;
+      if (d < 56) {
+        const stuckBoost = String(b.state) === "error" ? 1.25 : 0.9;
+        const prox = Math.max(0, 1 - d / 56) * stuckBoost;
         if (prox > best) {
           best = prox;
           const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
@@ -2318,16 +2317,16 @@ module.exports = plugin.defineWindow((ctx) => {
           const cyMid = (ry0 + ry1) / 2;
           const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (ry1 - ry0) / 2)));
           const nx = b.x < PANEL_W / 2 ? -1 : 1;
-          ox = -nx * 2.5 * prox;
-          oy = -ny * 1.5 * prox;
+          ox = -nx * 7.5 * prox;
+          oy = -ny * 5.0 * prox;
         }
       }
     });
     return {
-      border: best > 0.03 ? blobAlpha(color, 0.25 + best * 0.45) : undefined,
+      border: best > 0.03 ? blobAlpha(color, 0.35 + best * 0.55) : undefined,
       fill: AMO.card,
       offset: best > 0.03 ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: 1 + 0.008 * best,
+      scale: 1 + 0.035 * best,
       prox: best,
     };
   }
@@ -2454,7 +2453,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
-    const workGlow = panelGlow(100, 320, roster, mode);
+    const workGlow = panelGlow(90, 245, roster, mode);
     const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
       border: mode === "error" ? blobAlpha(AMO.red, 0.45) : workGlow.border || AMO.line,
       fill: AMO.card,
@@ -2480,7 +2479,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
           : null;
 
-    const objGlow = panelGlow(330, 400, roster, mode);
+    const objGlow = panelGlow(250, 315, roster, mode);
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -2545,7 +2544,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips),
     ])];
 
-    const memGlow = panelGlow(370, 520, roster, mode);
+    const memGlow = panelGlow(320, 435, roster, mode);
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("MEMBERS", { key: "sb-amo-members-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
@@ -2599,7 +2598,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
         ])];
 
-    const taskGlow = panelGlow(525, 640, roster, mode);
+    const taskGlow = panelGlow(440, 530, roster, mode);
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
@@ -2638,7 +2637,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ]);
     });
 
-    const postGlow = panelGlow(645, 760, roster, mode);
+    const postGlow = panelGlow(535, 670, roster, mode);
     const postsCard = amoCard(
       "sb-amo-posts",
       [
@@ -2720,10 +2719,10 @@ module.exports = plugin.defineWindow((ctx) => {
       const y = Number.isFinite(b.y) ? b.y : blobHome(i)[1];
       return ui.box({
         key: "sb-blob-hit-" + i,
-        w: 56,
-        h: 56,
-        pin: { left: Math.round(x - 28), top: Math.round(y - 28) },
-        radius: 28,
+        w: 64,
+        h: 64,
+        pin: { left: Math.round(x - 32), top: Math.round(y - 32) },
+        radius: 32,
         fill: "#00000001",
         onPress: () => {
           triggerWake(i);
