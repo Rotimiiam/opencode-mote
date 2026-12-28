@@ -6,10 +6,10 @@ fn fs_main(in: RuneShaderIn) -> @location(0) vec4<f32> {
     let c = in.uv * 2.0 - vec2<f32>(1.0);
     let r2 = dot(c, c);
 
-    // Curvature: barrel-warp the panel surface so edges bow like a curved liquid slab.
-    let curl = 0.075 * strength;
-    let ripple = 0.018 * strength * sin(c.y * 9.0 + u_rune.time * 0.9);
-    let warped = c * (1.0 - curl * r2) + vec2<f32>(0.0, ripple);
+    // Curvature: pincushion warp the panel inward near edges (curved slab, no text clipping).
+    let curl = 0.048 * strength;
+    let ripple = 0.012 * strength * sin(c.y * 8.0 + u_rune.time * 0.8);
+    let warped = c * (1.0 + curl * r2) + vec2<f32>(0.0, ripple);
     let uv = warped * 0.5 + vec2<f32>(0.5);
     if (uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0) {
         return vec4<f32>(0.0, 0.0, 0.0, 0.0);
