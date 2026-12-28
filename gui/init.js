@@ -2341,7 +2341,36 @@ module.exports = plugin.defineWindow((ctx) => {
     return Number.isFinite(v) ? v : 0;
   }
 
-  function amoStatTile(key, label, value, accent, highlight) {
+  function amoStatTile(key, label, value, accent, highlight, bend, border, gradient, transform) {
+    const inner = ui.col(
+      { key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 },
+      [
+        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim }),
+        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
+      ],
+    );
+    if (bend) {
+      const bg = ui.canvas({
+        key: key + "-bent-bg",
+        w: "full",
+        h: "full",
+        pin: { left: 0, top: 0, right: 0, bottom: 0 },
+        viewBox: [100, 100],
+        shapes: bentPanelShapes(bend, border || AMO.line, gradient),
+        role: "presentation",
+      });
+      return ui.box(
+        {
+          key,
+          grow: 1,
+          minW: 0,
+          offset: transform && transform.offset,
+          scale: transform && transform.scale,
+          rotate: transform && transform.rotate,
+        },
+        [bg, inner],
+      );
+    }
     return ui.col(
       {
         key,
@@ -2539,10 +2568,10 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const panelBendState = {};
 
-  function panelGlow(key, y0, y1, roster, mode) {
+  function panelGlow(key, y0, y1, roster, mode, xLArg, xRArg) {
     const f = PANEL_H / 820;
-    const xL = 10;
-    const xR = Math.max(xL + 20, PANEL_W - 10);
+    const xL = xLArg != null ? xLArg : 10;
+    const xR = xRArg != null ? xRArg : Math.max(xL + 20, PANEL_W - 10);
     const yT = y0 * f;
     const yB = y1 * f;
     let best = 0;
@@ -2722,12 +2751,18 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
 
     const memberCount = hasBoard ? members.length : roster.length;
-    const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, [
-      amoStatTile("sb-amo-stat-members", "MEMBERS", memberCount),
-      amoStatTile("sb-amo-stat-posts", "POSTS", posts.length),
-      amoStatTile("sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined),
-      amoStatTile("sb-amo-stat-claims", "CLAIMS", claims.length),
-    ]);
+    const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
+    const statDefs = [
+      ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, undefined],
+      ["sb-amo-stat-posts", "POSTS", posts.length, undefined, undefined],
+      ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined],
+      ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined],
+    ];
+    const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, statDefs.map((d, idx) => {
+      const xL = 10 + idx * (statW + 6);
+      const glow = panelGlow("stat-" + idx, 52, 104, panelRoster, mode, xL, xL + statW);
+      return amoStatTile(d[0], d[1], d[2], d[3], d[4], glow.bends, glow.border || AMO.line, glow.gradient, glow);
+    }));
 
     const hubSub =
       mode === "completed"
