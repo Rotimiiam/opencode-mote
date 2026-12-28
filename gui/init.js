@@ -2799,11 +2799,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
       header,
       stats,
-      liquidWrap("sb-warp-workhub", workHub),
-      liquidWrap("sb-warp-objective", objective),
-      liquidWrap("sb-warp-members", membersCard),
-      liquidWrap("sb-warp-tasks", tasksCard),
-      liquidWrap("sb-warp-posts", postsCard),
+      workHub,
+      objective,
+      membersCard,
+      tasksCard,
+      postsCard,
       footerActions,
     ]);
 
