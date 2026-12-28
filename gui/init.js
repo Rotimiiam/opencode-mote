@@ -2716,8 +2716,10 @@ module.exports = plugin.defineWindow((ctx) => {
         },
       });
       // Localized halftone dot cluster ONLY inside active card near contact point.
-      const step = 14;
-      const dotMaxR = Math.min(glowR * 0.85, 110);
+      // Dots are merged into 4 alpha-tier SVG paths (instead of one shape per dot) to keep
+      // per-frame canvas op counts low on busy boards.
+      const step = 16;
+      const dotMaxR = Math.min(glowR * 0.8, 96);
       const minX = 6;
       const maxX = pw - 6;
       const minY = 6;
@@ -2726,6 +2728,8 @@ module.exports = plugin.defineWindow((ctx) => {
       const xEnd = Math.min(maxX, gx + dotMaxR);
       const yStart = Math.max(minY, Math.floor((gy - dotMaxR) / step) * step + 5);
       const yEnd = Math.min(maxY, gy + dotMaxR);
+      const dotTiers = ["", "", "", ""];
+      const dotR = 1.1;
       for (let dy = yStart; dy <= yEnd; dy += step) {
         for (let dx = xStart; dx <= xEnd; dx += step) {
           const dist = Math.hypot(dx - gx, dy - gy);
@@ -2733,16 +2737,20 @@ module.exports = plugin.defineWindow((ctx) => {
             const fade = 1 - dist / dotMaxR;
             const alpha = fade * fade * Math.min(0.62, 0.48 * prox);
             if (alpha > 0.035) {
-              shapes.push({
-                kind: "circle",
-                center: [Number(dx.toFixed(1)), Number(dy.toFixed(1))],
-                radius: 1.05,
-                fill: blobAlpha(glowInfo.color, alpha),
-              });
+              const ti = Math.min(3, Math.floor(fade * 4));
+              const px1 = dx.toFixed(1);
+              const py1 = dy.toFixed(1);
+              dotTiers[ti] += "M" + px1 + " " + (Number(py1) - dotR).toFixed(1) + "a" + dotR + " " + dotR + " 0 1 0 0 " + 2 * dotR + "a" + dotR + " " + dotR + " 0 1 0 0 " + -2 * dotR;
             }
           }
         }
       }
+      const baseDotAlpha = Math.min(0.62, 0.48 * prox);
+      dotTiers.forEach((d, ti) => {
+        if (!d) return;
+        const fadeMid = (ti + 0.5) / 4;
+        shapes.push({ kind: "path", d, fill: blobAlpha(glowInfo.color, fadeMid * fadeMid * baseDotAlpha) });
+      });
     }
     // Crisp 1px bent outline (aspect-accurate in pixel viewBox).
     shapes.push({
@@ -3076,12 +3084,16 @@ module.exports = plugin.defineWindow((ctx) => {
     // running-grid-lines: 16px grid, gridScroll 2.2s linear (bg-position 0 0 → 24px 12px)
     const gx = ((t * 24) / 2.2) % 16;
     const gy = ((t * 12) / 2.2) % 16;
+    let gridV = "";
     for (let x = -16 + gx; x < W; x += 16) {
-      s.push({ kind: "line", from: [x, 0], to: [x, H], color: blobAlpha(EM, 0.18 * 0.75), width: 1 });
+      gridV += "M" + x.toFixed(1) + " 0L" + x.toFixed(1) + " " + H + " ";
     }
+    let gridH = "";
     for (let y = -16 + gy; y < H; y += 16) {
-      s.push({ kind: "line", from: [0, y], to: [W, y], color: blobAlpha(AM, 0.14 * 0.75), width: 1 });
+      gridH += "M0 " + y.toFixed(1) + "L" + W + " " + y.toFixed(1) + " ";
     }
+    s.push({ kind: "path", d: gridV, stroke: blobAlpha(EM, 0.18 * 0.75), strokeWidth: 1 });
+    s.push({ kind: "path", d: gridH, stroke: blobAlpha(AM, 0.14 * 0.75), strokeWidth: 1 });
     // energy beams: emerald 2.6s, amber 3.4s delay 1.1s; translateX(-140% → 340%) skewX(-24deg)
     const bw1 = W * 0.233;
     const bp1 = smooth(loop(2.6));
