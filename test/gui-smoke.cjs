@@ -130,7 +130,7 @@ function wait(ms) {
 }
 
 function findRefreshButton(tree) {
-  return walk(tree, (n) => n.kind === "row" && n.props.key === "sb-amo-refresh-btn")[0];
+  return walk(tree, (n) => n.kind === "row" && n.props.key === "sb-amo-primary-btn")[0];
 }
 
 (async () => {
@@ -150,8 +150,8 @@ function findRefreshButton(tree) {
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Mote").length, 1, "single Mote title");
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running").length, 1, "running status pill rendered");
   assert.ok(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow");
-  assert.equal(walk(treeWorking, (n) => n.kind === "box" && n.props.key === "sb-amo-web-btn").length, 0, "Web toggle is custom row");
-  assert.equal(walk(treeWorking, (n) => n.kind === "row" && n.props.key === "sb-amo-web-btn").length, 1, "Web toggle present");
+  assert.equal(walk(treeWorking, (n) => n.kind === "text" && /Open Full Board/i.test(textOf(n))).length, 0, "Open Full Board removed");
+  assert.equal(walk(treeWorking, (n) => n.props && n.props.key === "sb-amo-web-btn").length, 0, "Web toggle removed");
 
   // Pointer hit targets are real interactive boxes (not canvas handlers which would block buttons).
   const hitTargets = walk(treeWorking, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
@@ -264,16 +264,9 @@ function findRefreshButton(tree) {
   const treeReduced2 = spec.render({ reducedMotion: true }, { width: 400, height: 760 });
   assert.deepEqual(reducedShapes, shapesOf(treeReduced2), "reduced motion freezes blob animation");
 
-  // 6. Web toggle switches to the embedded Colony board view.
-  const webBtn = walk(treeReduced, (n) => n.kind === "row" && n.props.key === "sb-amo-web-btn")[0];
-  assert.ok(webBtn, "web toggle exists");
-  webBtn.props.onPress();
-  spec.render({ reducedMotion: false }); // triggers ensureEmbed creation
-  await wait(30);
-  const embedTree = spec.render({ reducedMotion: false });
-  const embedded = walk(embedTree, (n) => n.kind === "embed");
-  assert.equal(embedded.length, 1, "Colony-style embedded board view rendered after switching to Web");
-  assert.equal(embedded[0].props.embed, "embed-42", "embed id wired");
+  // 6. Verify Open Full Board / Web controls stay removed and native overlay renders cleanly.
+  assert.equal(walk(treeReduced, (n) => n.kind === "text" && /Open Full Board|Open in Browser/i.test(textOf(n))).length, 0, "no full board / browser links");
+  assert.equal(walk(treeReduced, (n) => n.props && n.props.key === "sb-amo-web-btn").length, 0, "no Web button");
 
   assert.ok(globalSlot && globalSlot.at === "window.overlay", "window.overlay slot registered");
   const globalTree = globalSlot.render({ reducedMotion: false }, { width: 1200, height: 800 });

@@ -1503,25 +1503,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    const actions = [];
-    if (System && typeof System.OpenExternal === "function") {
-      actions.push(
-        ui.button({
-          key: "sb-open",
-          text: "Open Full Board",
-          size: "small",
-          variant: "outline",
-          onPress: () => {
-            try {
-              System.OpenExternal(buildBoardUrl(currentBoardUrl(), false) || BOARD_EMBED_URL);
-            } catch {
-              // ignore
-            }
-          },
-        }),
-      );
-    }
-    actions.push(
+    const actions = [
       ui.button({
         key: "sb-refresh",
         text: "Refresh",
@@ -1531,7 +1513,7 @@ module.exports = plugin.defineWindow((ctx) => {
           poll();
         },
       }),
-    );
+    ];
     children.push(ui.box({ key: "sb-actions-rule", w: "full", h: 1, fill: C.line, mt: 4 }));
     children.push(ui.row({ key: "sb-actions", gap: 6, align: "center" }, actions));
 
@@ -1625,7 +1607,7 @@ module.exports = plugin.defineWindow((ctx) => {
       pillBorder: "#10B98155",
       hubTitle: "BLOBS.CREW // ACTIVE",
       action: "Simulate Work",
-      primary: "Open Full Board",
+      primary: "Refresh",
       legend: [
         ["WORKING", AMO.emerald],
         ["WAITING", AMO.amber],
@@ -1640,7 +1622,7 @@ module.exports = plugin.defineWindow((ctx) => {
       pillBorder: "#34D39955",
       hubTitle: "BLOBS.CREW // COMPLETED",
       action: "Party Mode",
-      primary: "Open Full Board",
+      primary: "Refresh",
       legend: [
         ["DONE", AMO.mint],
         ["CELEBRATING", AMO.amber],
@@ -1670,7 +1652,7 @@ module.exports = plugin.defineWindow((ctx) => {
       pillBorder: "#F59E0B55",
       hubTitle: "BLOBS.CREW // HIBERNATING",
       action: "Wake Crew",
-      primary: "Open Full Board",
+      primary: "Refresh",
       legend: [
         ["HIBERNATING", AMO.amber],
         ["IDLE", AMO.violet],
@@ -3308,37 +3290,16 @@ module.exports = plugin.defineWindow((ctx) => {
     };
 
     const primaryPress = () => {
-      if (mode === "error") {
-        resetRefresh();
-      } else if (System && typeof System.OpenExternal === "function") {
-        try {
-          System.OpenExternal(externalUrl || BOARD_EMBED_URL);
-        } catch {
-          resetRefresh();
-        }
-      }
+      resetRefresh();
     };
 
     const footerActions = ui.row({ key: "sb-amo-actions", w: "full", gap: 6, align: "center" }, [
       ui.row({ key: "sb-amo-primary-btn", gap: 6, align: "center", justify: "center", pad: 6, px: 10, fill: mode === "error" ? AMO.red : AMO.amber, border: mode === "error" ? "#FCA5A5" : "#FBBF24", radius: 6, grow: 1, onPress: primaryPress }, [
         typeof ui.icon === "function"
-          ? ui.icon(mode === "error" ? "refresh" : "square-arrow-top-right", { key: "sb-amo-primary-icon", size: 12, color: "#000000" })
+          ? ui.icon("refresh", { key: "sb-amo-primary-icon", size: 12, color: "#000000" })
           : null,
         ui.text(cfg.primary, { key: "sb-amo-primary-text", size: 12, weight: 750, color: "#000000" }),
       ]),
-      smallDarkBtn(
-        "sb-amo-refresh-btn",
-        ui.row({ key: "sb-amo-refresh-row", gap: 5, align: "center" }, [
-          typeof ui.icon === "function" ? ui.icon("refresh", { key: "sb-amo-refresh-icon", size: 11, color: AMO.text }) : null,
-          ui.text("Refresh", { key: "sb-amo-refresh-text", size: 11, weight: 650, color: AMO.text }),
-        ]),
-        resetRefresh,
-        { pad: 6, px: 10, radius: 6, py: 6, fill: AMO.btn, gradient: undefined, border: AMO.line2 },
-      ),
-      smallDarkBtn("sb-amo-web-btn", "Web", () => {
-        preferNative = false;
-        notifyPanelChanged();
-      }, { pad: 6, px: 9, radius: 6, py: 6, fill: AMO.btn, gradient: undefined, border: AMO.line }),
     ]);
 
     const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
@@ -3540,24 +3501,6 @@ module.exports = plugin.defineWindow((ctx) => {
           }),
         ];
 
-        if (embedUrl) {
-          headerChildren.push(
-            ui.button({
-              key: "swarm-view-toggle",
-              text: preferNative ? "Web" : "Native",
-              help: preferNative
-                ? "Switch to embedded Mote web view"
-                : "Switch to native Rune view",
-              size: "small",
-              variant: "ghost",
-              onPress: () => {
-                preferNative = !preferNative;
-                notifyPanelChanged();
-              },
-            }),
-          );
-        }
-
         if (!embedUrl || preferNative) {
           headerChildren.push(
             ui.button({
@@ -3585,25 +3528,6 @@ module.exports = plugin.defineWindow((ctx) => {
           );
         }
 
-        if (externalUrl && System && typeof System.OpenExternal === "function") {
-          headerChildren.push(
-            ui.button({
-              key: "swarm-open-external",
-              text: "Open",
-              help: "Open Mote in browser",
-              size: "small",
-              variant: "outline",
-              onPress: () => {
-                try {
-                  System.OpenExternal(externalUrl);
-                } catch {
-                  // ignore
-                }
-              },
-            }),
-          );
-        }
-
         let body;
         if (embedUrl && !preferNative && embedReady && embedId) {
           body = ui.embed({
@@ -3612,45 +3536,6 @@ module.exports = plugin.defineWindow((ctx) => {
             w: "full",
             grow: 1,
           });
-        } else if (embedUrl && !preferNative && creating && !embedError) {
-          body = ui.col(
-            { key: "swarm-embed-loading", w: "full", grow: 1, pad: 24, gap: 12, align: "center", justify: "center" },
-            [
-              ui.row({ gap: 8, align: "center" }, [
-                ui.loader({ size: 16 }),
-                ui.text("Loading Mote...", { size: 13, weight: "medium", color: "text-strong" }),
-              ]),
-              ui.text("Connecting to the embedded live board for this session.", {
-                size: 12,
-                color: "text-weak",
-                textAlign: "center",
-                wrap: true,
-              }),
-              ui.row({ gap: 8, align: "center", wrap: true }, [
-                ui.button({
-                  key: "swarm-loading-native",
-                  text: "Switch to Native",
-                  size: "small",
-                  variant: "ghost",
-                  onPress: () => {
-                    preferNative = true;
-                    notifyPanelChanged();
-                  },
-                }),
-                ui.button({
-                  key: "swarm-loading-browser",
-                  text: "Open in Browser",
-                  size: "small",
-                  variant: "outline",
-                  onPress: () => {
-                    if (System && typeof System.OpenExternal === "function") {
-                      System.OpenExternal(externalUrl);
-                    }
-                  },
-                }),
-              ]),
-            ],
-          );
         } else {
           body = renderFallback(view, fallbackReason);
         }
