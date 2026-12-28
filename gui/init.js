@@ -2588,6 +2588,7 @@ module.exports = plugin.defineWindow((ctx) => {
           key,
           grow: 1,
           minW: 0,
+          h: h,
           offset: glow.offset,
           scale: glow.scale,
           rotate: glow.rotate,
@@ -2774,6 +2775,7 @@ module.exports = plugin.defineWindow((ctx) => {
         {
           key,
           w: "full",
+          h: h,
           pad: e.pad != null ? e.pad : 8,
           gap: e.gap != null ? e.gap : 6,
           offset: e.offset,
@@ -3572,7 +3574,7 @@ module.exports = plugin.defineWindow((ctx) => {
     );
 
     const workY0 = statsY1 + 6;
-    const workH = 152;
+    const workH = 164;
     const workY1 = workY0 + workH;
     const workGlow = panelGlow("workhub", workY0, workY1, panelRoster, mode);
     const workHub = amoCard("sb-amo-workhub", [hubHeader, hubCenter, legend].filter(Boolean), {
@@ -3612,7 +3614,7 @@ module.exports = plugin.defineWindow((ctx) => {
             : null;
 
     const objY0 = workY1 + 6;
-    const objH = objectiveText.length > 64 ? 72 : 58;
+    const objH = objectiveText.length > 64 ? 76 : 62;
     const objY1 = objY0 + objH;
     const objGlow = panelGlow("objective", objY0, objY1, panelRoster, mode);
     const objective = amoCard(
@@ -3741,7 +3743,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ])];
 
     const taskY0 = memY1 + 6;
-    const taskH = tasksExpanded ? Math.min(240, 50 + Math.max(1, tasks.slice(0, 10).length) * 28) : 70;
+    const taskH = tasksExpanded ? Math.min(240, 50 + Math.max(1, tasks.slice(0, 10).length) * 28) : 76;
     const taskY1 = taskY0 + taskH;
     const taskGlow = panelGlow("tasks", taskY0, taskY1, panelRoster, mode);
     const tasksCard = amoCard(
@@ -3789,7 +3791,7 @@ module.exports = plugin.defineWindow((ctx) => {
     });
 
     const postY0 = taskY1 + 6;
-    const postH = recent.length ? Math.min(180, 38 + recent.length * 42) : 78;
+    const postH = recent.length ? Math.min(240, 50 + recent.length * 56) : 78;
     const postY1 = postY0 + postH;
     const postGlow = panelGlow("posts", postY0, postY1, panelRoster, mode);
     const postsCard = amoCard(
@@ -3829,7 +3831,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ]),
     ]);
 
-    const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
+    const content = ui.col({ key: "sb-amo-content", w: "full", grow: 1, minH: 0, scrollY: true, gap: 6, pad: 10, fill: "#00000000" }, [
       header,
       stats,
       workHub,
