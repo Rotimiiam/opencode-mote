@@ -1808,6 +1808,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const animate = !reducedMotion && !paused;
     const sec = animate ? now / 1000 : 0;
     const pointerActive = blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1600;
+    const hitPoints = [];
     roster.forEach((b, idx) => {
       b.reading = false;
       if (pointerActive) {
@@ -1820,9 +1821,12 @@ module.exports = plugin.defineWindow((ctx) => {
         }
       }
       // Sidebar-local copies are drawn by the Swarm Board panel; global overlay draws the rest.
-      if (b.x < sidebarLeft + 18) pushBlobShape(shapes, b, idx, sec, animate, now);
+      if (b.x < sidebarLeft + 18) {
+        pushBlobShape(shapes, b, idx, sec, animate, now);
+        hitPoints.push({ x: b.x, y: b.y, idx });
+      }
     });
-    return { shapes: shapes, w: globalW, h: globalH };
+    return { shapes: shapes, w: globalW, h: globalH, hitPoints };
   }
 
   function syncAndStepBlobs(roster, now) {
@@ -3073,39 +3077,38 @@ module.exports = plugin.defineWindow((ctx) => {
             if (props && Number.isFinite(props.height) && props.height > 0) globalH = props.height;
             const built = buildGlobalOverlayShapes(Date.now());
             if (typeof ui.canvas !== "function") return null;
-            return ui.canvas({
+            const canvas = ui.canvas({
               key: "swarm-global-blobs",
               w: built.w,
               h: built.h,
               viewBox: [built.w, built.h],
               shapes: built.shapes,
               role: "presentation",
-              onPointerMove: (ev) => {
-                if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
-                blobPhysics.pointer.x = ev.nx * globalW;
-                blobPhysics.pointer.y = ev.ny * globalH;
-                blobPhysics.pointer.at = Date.now();
-                blobPhysics.pointer.inside = true;
-              },
-              onPointerDown: (ev) => {
-                if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
-                const px = ev.nx * globalW;
-                const py = ev.ny * globalH;
-                let best = -1;
-                let bestDist = 70;
-                blobPhysics.entities.forEach((e, i) => {
-                  const d = Math.hypot(e.x - px, e.y - py);
-                  if (d < bestDist) {
-                    bestDist = d;
-                    best = i;
-                  }
-                });
-                if (best >= 0) {
-                  triggerWake(best);
-                  notifyPanelChanged();
-                }
-              },
             });
+            const hits = (built.hitPoints || []).map((h) =>
+              ui.box({
+                key: "swarm-global-hit-" + h.idx,
+                w: 46,
+                h: 46,
+                pin: { left: Math.round(h.x - 23), top: Math.round(h.y - 23) },
+                radius: 23,
+                fill: "#00000001",
+                onPress: () => {
+                  triggerWake(h.idx);
+                  notifyPanelChanged();
+                },
+                onHover: (ev) => {
+                  if (ev && ev.entered) {
+                    blobPhysics.pointer.x = h.x;
+                    blobPhysics.pointer.y = h.y;
+                    blobPhysics.pointer.at = Date.now();
+                    blobPhysics.pointer.inside = true;
+                    notifyPanelChanged();
+                  }
+                },
+              }),
+            );
+            return ui.box({ key: "swarm-global-root", w: built.w, h: built.h }, [canvas, ...hits]);
           } catch {
             return null;
           }
