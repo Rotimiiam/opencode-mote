@@ -4,6 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
 import { BoardStore } from "./store.js";
+import type { Board, BoardPost, BoardTask, Member } from "./types.js";
 
 const ASSET_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "assets", "colony_board");
 // Host-token preloader for the copied Colony board page (dark by default).
@@ -27,19 +28,27 @@ const PRELOAD_JS = `(() => {
     root.style.setProperty('--sw-error', '#e05252');
   };
   applyDark();
+  const applyThemeMode = (mode) => {
+    if (mode !== 'light' && mode !== 'dark') return;
+    root.dataset.theme = mode;
+    root.style.colorScheme = mode;
+  };
+  const isThemeTokenKey = (k) => typeof k === 'string' && k.startsWith('--');
+  const isThemeTokenValue = (v) => typeof v === 'string' && v.trim() !== '';
+  const applyThemeToken = (k, v) => {
+    if (!isThemeTokenKey(k)) return;
+    if (!isThemeTokenValue(v)) return;
+    root.style.setProperty(k, v.trim());
+  };
+  const applyThemeTokens = (tokens) => {
+    if (!tokens || typeof tokens !== 'object') return;
+    for (const [k, v] of Object.entries(tokens)) applyThemeToken(k, v);
+  };
   const applyThemeMessage = (data) => {
-    if (!data || data.type !== 'colony:theme') return;
-    if (data.mode === 'light' || data.mode === 'dark') {
-      root.dataset.theme = data.mode;
-      root.style.colorScheme = data.mode;
-    }
-    if (data.tokens && typeof data.tokens === 'object') {
-      for (const [k, v] of Object.entries(data.tokens)) {
-        if (typeof k === 'string' && k.startsWith('--') && typeof v === 'string' && v.trim()) {
-          root.style.setProperty(k, v.trim());
-        }
-      }
-    }
+    if (!data) return;
+    if (data.type !== 'colony:theme') return;
+    applyThemeMode(data.mode);
+    applyThemeTokens(data.tokens);
   };
   window.addEventListener('opencode:message', (event) => {
     applyThemeMessage(event && event.detail);
@@ -61,9 +70,82 @@ const ASSET_MIME: Record<string, string> = {
 
 const COOKIE_NAME = "swarm_board_token";
 
+const CSP_HEADER =
+  "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; frame-src 'none'; child-src 'none'";
+const NO_STORE_HEADERS: Record<string, string> = { "Cache-Control": "no-store" };
+
 export interface HttpResolveResult {
   store: BoardStore;
   activeBoardId: string | null;
+}
+
+function isLoopbackHost(host: string): boolean {
+  return host.startsWith("127.0.0.1:") || host.startsWith("localhost:");
+}
+
+function serverPort(srv: http.Server): number | null {
+  const addr = srv.address();
+  if (!addr || typeof addr !== "object") return null;
+  return addr.port;
+}
+
+function sendPlain(res: http.ServerResponse, status: number, body: string): void {
+  res.writeHead(status, { "Content-Type": "text/plain" });
+  res.end(body);
+}
+
+function sendJson(res: http.ServerResponse, payload: unknown, extraHeaders: Record<string, string> = {}): void {
+  res.writeHead(200, { "Content-Type": "application/json", ...extraHeaders });
+  res.end(JSON.stringify(payload));
+}
+
+function pickSessionParam(url: URL): string | null {
+  const sessionId = url.searchParams.get("sessionID");
+  if (sessionId) return sessionId;
+  return url.searchParams.get("sessionId") || null;
+}
+
+function pickGuiInfoBoard(target: HttpResolveResult, reqBoardId: string | null, reqSid: string | null): Board | null {
+  if (reqBoardId) return target.store.getBoard(reqBoardId);
+  if (target.activeBoardId) return target.store.getBoard(target.activeBoardId);
+  if (reqSid) return null;
+  return target.store.getLatestBoard();
+}
+
+function pickSnapshotBoardId(
+  target: HttpResolveResult,
+  reqBoardId: string | null,
+  reqSid: string | null,
+): string | null {
+  if (reqBoardId) return reqBoardId;
+  if (target.activeBoardId) return target.activeBoardId;
+  if (reqSid) return null;
+  return target.store.getLatestBoard()?.id ?? null;
+}
+
+function pickColonyBoardId(target: HttpResolveResult, reqBoardId: string | null): string {
+  if (reqBoardId) return reqBoardId;
+  if (target.activeBoardId) return target.activeBoardId;
+  return target.store.getLatestBoard()?.id || "";
+}
+
+function resolveColonyBoard(target: HttpResolveResult, reqBoardId: string | null): Board | null {
+  const boardId = pickColonyBoardId(target, reqBoardId);
+  if (boardId) return target.store.getBoard(boardId);
+  return target.store.getLatestBoard();
+}
+
+function staticRelFor(pathname: string): string {
+  if (pathname === "/") return "index.html";
+  if (pathname === "/index.html") return "index.html";
+  return pathname.replace(/^\/+/, "");
+}
+
+function staticAssetPath(pathname: string): string | null {
+  const staticRel = staticRelFor(pathname);
+  if (!/^[A-Za-z0-9._-]+$/.test(staticRel)) return null;
+  if (!ASSET_MIME[path.extname(staticRel)]) return null;
+  return staticRel;
 }
 
 export class HttpBoardServer {
@@ -99,31 +181,30 @@ export class HttpBoardServer {
   async start(preferredPort = 0): Promise<string> {
     if (this.server) return this.getUrl();
 
-    const tryListen = (port: number) =>
-      new Promise<void>((resolve, reject) => {
-        const srv = http.createServer((req, res) => this.handleRequest(req, res));
-        srv.once("error", reject);
-        srv.listen(port, "127.0.0.1", () => {
-          srv.removeAllListeners("error");
-          this.server = srv;
-          const addr = srv.address();
-          if (addr && typeof addr === "object") {
-            this.port = addr.port;
-          }
-          resolve();
-        });
-      });
-
     try {
-      await tryListen(preferredPort);
+      await this.listenOn(preferredPort);
     } catch (err: any) {
-      if (preferredPort !== 0 && err?.code === "EADDRINUSE") {
-        await tryListen(0);
-      } else {
-        throw err;
-      }
+      if (preferredPort === 0) throw err;
+      if (err?.code !== "EADDRINUSE") throw err;
+      await this.listenOn(0);
     }
     return this.getUrl();
+  }
+
+  private listenOn(port: number): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const srv = http.createServer((req, res) => this.handleRequest(req, res));
+      srv.once("error", reject);
+      srv.listen(port, "127.0.0.1", () => this.onListening(srv, resolve));
+    });
+  }
+
+  private onListening(srv: http.Server, resolve: () => void): void {
+    srv.removeAllListeners("error");
+    this.server = srv;
+    const boundPort = serverPort(srv);
+    if (boundPort !== null) this.port = boundPort;
+    resolve();
   }
 
   async stop(): Promise<void> {
@@ -142,15 +223,16 @@ export class HttpBoardServer {
   }
 
   private isAuthorized(req: http.IncomingMessage, url: URL): boolean {
-    const queryToken = url.searchParams.get("token");
-    if (queryToken && this.timingSafeEqual(queryToken, this.token)) return true;
-
+    if (this.hasValidQueryToken(url)) return true;
     const cookieHeader = req.headers.cookie || "";
-    for (const part of cookieHeader.split(";")) {
-      const [k, v] = part.trim().split("=");
-      if (k === COOKIE_NAME && v && this.timingSafeEqual(v, this.token)) return true;
-    }
-    return false;
+    return cookieHeader.split(";").some((part) => this.isTokenCookie(part));
+  }
+
+  private isTokenCookie(part: string): boolean {
+    const [key, value] = part.trim().split("=");
+    if (key !== COOKIE_NAME) return false;
+    if (!value) return false;
+    return this.timingSafeEqual(value, this.token);
   }
 
   private timingSafeEqual(a: string, b: string): boolean {
@@ -162,160 +244,260 @@ export class HttpBoardServer {
 
   private handleRequest(req: http.IncomingMessage, res: http.ServerResponse): void {
     const host = req.headers.host || "";
-    if (!host.startsWith("127.0.0.1:") && !host.startsWith("localhost:")) {
-      res.writeHead(403, { "Content-Type": "text/plain" });
-      res.end("Forbidden host");
+    if (!isLoopbackHost(host)) {
+      sendPlain(res, 403, "Forbidden host");
       return;
     }
 
     const url = new URL(req.url || "/", `http://${host}`);
 
-    // Liveness endpoint (loopback bind only).
-    if (url.pathname === "/api/health") {
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, port: this.port }));
-      return;
-    }
+    // Liveness and GUI discovery endpoints (loopback bind only, no auth).
+    if (this.handlePublicRoute(res, url)) return;
 
-    // GUI discovery endpoint (loopback bind only): panel learns port/token/board here.
-    if (url.pathname === "/api/gui-info") {
-      const reqSid = url.searchParams.get("sessionID") || url.searchParams.get("sessionId") || null;
-      const reqBoardId = url.searchParams.get("boardId") || null;
-      const target = this.pickTarget({ sessionID: reqSid, boardId: reqBoardId });
-      const latest = reqBoardId
-        ? target.store.getBoard(reqBoardId)
-        : target.activeBoardId
-          ? target.store.getBoard(target.activeBoardId)
-          : reqSid
-            ? null
-            : target.store.getLatestBoard();
-      const snapshot = latest ? target.store.getSnapshot(latest.id, 50) : null;
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(
-        JSON.stringify({
-          ok: true,
-          port: this.port,
-          url: this.getUrl(),
-          board: latest ? { id: latest.id, title: latest.title, status: latest.status } : null,
-          snapshot: snapshot ?? { empty: true },
-        }),
-      );
-      return;
-    }
+    // Cookie exchange and authorization gate.
+    if (this.handleAuthGate(req, res, url)) return;
 
-    // Embedded sidebar view: loopback bind already restricts reachability;
-    // exchange embedded=1 for the auth cookie so the Desktop webview can load.
-    if (url.searchParams.get("embedded") === "1") {
-      res.writeHead(302, {
-        Location: url.pathname || "/",
-        "Set-Cookie": `${COOKIE_NAME}=${this.token}; HttpOnly; SameSite=Strict; Path=/`,
-      });
-      res.end();
-      return;
-    }
-
-    // Token query -> HttpOnly SameSite=Strict cookie exchange
-    const queryToken = url.searchParams.get("token");
-    if (queryToken && this.timingSafeEqual(queryToken, this.token)) {
-      res.writeHead(302, {
-        Location: url.pathname || "/",
-        "Set-Cookie": `${COOKIE_NAME}=${this.token}; HttpOnly; SameSite=Strict; Path=/`,
-      });
-      res.end();
-      return;
-    }
-
-    if (!this.isAuthorized(req, url)) {
-      res.writeHead(401, { "Content-Type": "text/plain" });
-      res.end("Unauthorized. Open the URL with ?token= from swarm_status.");
-      return;
-    }
-
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; worker-src blob:; frame-src 'none'; child-src 'none'",
-    );
-
-    if (url.pathname === "/api/snapshot") {
-      const reqBoardId = url.searchParams.get("boardId") || null;
-      const reqSid = url.searchParams.get("sessionID") || url.searchParams.get("sessionId") || null;
-      const target = this.pickTarget({ boardId: reqBoardId, sessionID: reqSid });
-      const boardId =
-        reqBoardId || target.activeBoardId || (reqSid ? null : target.store.getLatestBoard()?.id) || null;
-      if (!boardId) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ empty: true }));
-        return;
-      }
-      const snapshot = target.store.getSnapshot(boardId, 200);
-      res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify(snapshot ?? { empty: true }));
-      return;
-    }
-
-    // Colony-compatible adapter API used by the copied Colony board assets.
-    if (url.pathname === "/api/colony") {
-      const reqBoardId = url.searchParams.get("colonyId") || null;
-      const target = this.pickTarget({ boardId: reqBoardId });
-      const boardId = reqBoardId || target.activeBoardId || target.store.getLatestBoard()?.id || "";
-      const board = boardId ? target.store.getBoard(boardId) : target.store.getLatestBoard();
-      if (!board) {
-        res.writeHead(200, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ colony: null }));
-        return;
-      }
-      const payload = buildColonyPayload(target.store, board.id, url.searchParams.get("conversationId") || "");
-      const etag = crypto.createHash("sha1").update(JSON.stringify(payload)).digest("hex").slice(0, 12);
-      const etagParam = url.searchParams.get("etag");
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      if (etagParam && etagParam === etag) {
-        res.end(JSON.stringify({ colony: board.id, unchanged: true, etag, member: null }));
-        return;
-      }
-      res.end(JSON.stringify({ ...payload, etag }));
-      return;
-    }
-
-    if (url.pathname === "/api/colony/raw") {
-      const reqBoardId = url.searchParams.get("colonyId") || null;
-      const target = this.pickTarget({ boardId: reqBoardId });
-      const boardId = reqBoardId || target.activeBoardId || target.store.getLatestBoard()?.id || "";
-      const raw = url.searchParams.get("colonyId") ? "" : "";
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ colony: boardId || null, raw: { board: raw, members: "", view: "" } }));
-      return;
-    }
-
-    if (url.pathname === "/api/colony/messages") {
-      res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify({ messages: [], hasMore: false }));
-      return;
-    }
-
-    if (url.pathname === "/preload.js") {
-      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
-      res.end(PRELOAD_JS);
-      return;
-    }
-
-    // Static Colony board assets (copied verbatim into assets/colony_board).
-    const staticRel =
-      url.pathname === "/" || url.pathname === "/index.html" ? "index.html" : url.pathname.replace(/^\/+/, "");
-    if (/^[A-Za-z0-9._-]+$/.test(staticRel) && ASSET_MIME[path.extname(staticRel)]) {
-      const fp = path.join(ASSET_DIR, staticRel);
-      if (fs.existsSync(fp)) {
-        res.writeHead(200, {
-          "Content-Type": ASSET_MIME[path.extname(staticRel)],
-          "Cache-Control": "no-store",
-        });
-        res.end(fs.readFileSync(fp));
-        return;
-      }
-    }
-
-    res.writeHead(404, { "Content-Type": "text/plain" });
-    res.end("Not found");
+    res.setHeader("Content-Security-Policy", CSP_HEADER);
+    this.handleAuthorizedRoute(res, url);
   }
+
+  private handlePublicRoute(res: http.ServerResponse, url: URL): boolean {
+    if (url.pathname === "/api/health") {
+      this.handleHealth(res);
+      return true;
+    }
+    if (url.pathname === "/api/gui-info") {
+      this.handleGuiInfo(res, url);
+      return true;
+    }
+    return false;
+  }
+
+  private handleHealth(res: http.ServerResponse): void {
+    sendJson(res, { ok: true, port: this.port });
+  }
+
+  /** GUI discovery endpoint (loopback bind only): panel learns port/token/board here. */
+  private handleGuiInfo(res: http.ServerResponse, url: URL): void {
+    const reqSid = pickSessionParam(url);
+    const reqBoardId = url.searchParams.get("boardId") || null;
+    const target = this.pickTarget({ sessionID: reqSid, boardId: reqBoardId });
+    const latest = pickGuiInfoBoard(target, reqBoardId, reqSid);
+    const snapshot = latest ? target.store.getSnapshot(latest.id, 50) : null;
+    sendJson(res, {
+      ok: true,
+      port: this.port,
+      url: this.getUrl(),
+      board: latest ? { id: latest.id, title: latest.title, status: latest.status } : null,
+      snapshot: snapshot ?? { empty: true },
+    });
+  }
+
+  /** Embedded sidebar (`?embedded=1`) and `?token=` both exchange for the auth cookie.
+   *  Anything still unauthorized gets a 401. Returns true when the response is done. */
+  private handleAuthGate(req: http.IncomingMessage, res: http.ServerResponse, url: URL): boolean {
+    if (url.searchParams.get("embedded") === "1") {
+      this.sendCookieRedirect(res, url);
+      return true;
+    }
+    if (this.hasValidQueryToken(url)) {
+      this.sendCookieRedirect(res, url);
+      return true;
+    }
+    if (this.isAuthorized(req, url)) return false;
+    sendPlain(res, 401, "Unauthorized. Open the URL with ?token= from swarm_status.");
+    return true;
+  }
+
+  private hasValidQueryToken(url: URL): boolean {
+    const queryToken = url.searchParams.get("token");
+    if (!queryToken) return false;
+    return this.timingSafeEqual(queryToken, this.token);
+  }
+
+  private sendCookieRedirect(res: http.ServerResponse, url: URL): void {
+    res.writeHead(302, {
+      Location: url.pathname || "/",
+      "Set-Cookie": `${COOKIE_NAME}=${this.token}; HttpOnly; SameSite=Strict; Path=/`,
+    });
+    res.end();
+  }
+
+  private handleAuthorizedRoute(res: http.ServerResponse, url: URL): void {
+    if (this.handleApiRoute(res, url)) return;
+    if (url.pathname === "/preload.js") {
+      this.sendPreload(res);
+      return;
+    }
+    if (this.tryServeStatic(res, url)) return;
+    sendPlain(res, 404, "Not found");
+  }
+
+  private handleApiRoute(res: http.ServerResponse, url: URL): boolean {
+    if (url.pathname === "/api/snapshot") {
+      this.handleSnapshot(res, url);
+      return true;
+    }
+    if (url.pathname === "/api/colony") {
+      this.handleColony(res, url);
+      return true;
+    }
+    if (url.pathname === "/api/colony/raw") {
+      this.handleColonyRaw(res, url);
+      return true;
+    }
+    if (url.pathname === "/api/colony/messages") {
+      this.handleColonyMessages(res);
+      return true;
+    }
+    return false;
+  }
+
+  private handleSnapshot(res: http.ServerResponse, url: URL): void {
+    const reqBoardId = url.searchParams.get("boardId") || null;
+    const reqSid = pickSessionParam(url);
+    const target = this.pickTarget({ boardId: reqBoardId, sessionID: reqSid });
+    const boardId = pickSnapshotBoardId(target, reqBoardId, reqSid);
+    if (!boardId) {
+      sendJson(res, { empty: true });
+      return;
+    }
+    const snapshot = target.store.getSnapshot(boardId, 200);
+    sendJson(res, snapshot ?? { empty: true });
+  }
+
+  /** Colony-compatible adapter API used by the copied Colony board assets. */
+  private handleColony(res: http.ServerResponse, url: URL): void {
+    const reqBoardId = url.searchParams.get("colonyId") || null;
+    const target = this.pickTarget({ boardId: reqBoardId });
+    const board = resolveColonyBoard(target, reqBoardId);
+    if (!board) {
+      sendJson(res, { colony: null });
+      return;
+    }
+    const payload = buildColonyPayload(target.store, board.id, url.searchParams.get("conversationId") || "");
+    const etag = crypto.createHash("sha1").update(JSON.stringify(payload)).digest("hex").slice(0, 12);
+    const etagParam = url.searchParams.get("etag");
+    if (etagParam && etagParam === etag) {
+      sendJson(res, { colony: board.id, unchanged: true, etag, member: null }, NO_STORE_HEADERS);
+      return;
+    }
+    sendJson(res, { ...payload, etag }, NO_STORE_HEADERS);
+  }
+
+  private handleColonyRaw(res: http.ServerResponse, url: URL): void {
+    const reqBoardId = url.searchParams.get("colonyId") || null;
+    const target = this.pickTarget({ boardId: reqBoardId });
+    const boardId = pickColonyBoardId(target, reqBoardId);
+    sendJson(res, { colony: boardId || null, raw: { board: "", members: "", view: "" } }, NO_STORE_HEADERS);
+  }
+
+  private handleColonyMessages(res: http.ServerResponse): void {
+    sendJson(res, { messages: [], hasMore: false }, NO_STORE_HEADERS);
+  }
+
+  private sendPreload(res: http.ServerResponse): void {
+    res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8", "Cache-Control": "no-store" });
+    res.end(PRELOAD_JS);
+  }
+
+  /** Static Colony board assets (copied verbatim into assets/colony_board). */
+  private tryServeStatic(res: http.ServerResponse, url: URL): boolean {
+    const staticRel = staticAssetPath(url.pathname);
+    if (!staticRel) return false;
+    const fp = path.join(ASSET_DIR, staticRel);
+    if (!fs.existsSync(fp)) return false;
+    res.writeHead(200, {
+      "Content-Type": ASSET_MIME[path.extname(staticRel)],
+      "Cache-Control": "no-store",
+    });
+    res.end(fs.readFileSync(fp));
+    return true;
+  }
+}
+
+function countPostsByAuthor(posts: BoardPost[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const p of posts) counts.set(p.authorName, (counts.get(p.authorName) || 0) + 1);
+  return counts;
+}
+
+function headOfPosts(posts: BoardPost[]): number {
+  let head = 0;
+  for (const p of posts) if (p.boardSeq > head) head = p.boardSeq;
+  return head;
+}
+
+function colonyModelLabel(member: Member): string | null {
+  if (!member.modelId) return null;
+  if (!member.modelProvider) return member.modelId;
+  return member.modelProvider + "/" + member.modelId;
+}
+
+function buildColonyMember(
+  member: Member,
+  postCounts: Map<string, number>,
+  tasks: BoardTask[],
+): Record<string, unknown> {
+  return {
+    id: member.id,
+    name: member.name,
+    role: member.role,
+    addedBy: "coordinator",
+    status: member.state,
+    state: member.state,
+    killed: member.state === "killed",
+    conversation_id: member.sessionId,
+    local: true,
+    pausedQuota: false,
+    lastError: member.lastError,
+    model: colonyModelLabel(member),
+    variant: null,
+    workspaceMode: member.workspaceMode,
+    workspace_mode: member.workspaceMode,
+    workspaceDir: member.workspaceDir,
+    workspace: member.workspaceDir,
+    channels: [],
+    wakeMode: "mention",
+    steps: 0,
+    posts: postCounts.get(member.name) || 0,
+    activity: member.activity,
+    activityKind: null,
+    wait_since: null,
+    brief: member.brief,
+    assignedTasks: tasks.filter((t) => t.assigneeName === member.name).map((t) => t.label),
+    unread: 0,
+    lastReadSeq: member.lastReadSeq,
+    last_read_seq: member.lastReadSeq,
+    lastPostSeq: member.lastPostSeq,
+  };
+}
+
+function colonyMessageChannel(channel: string | undefined): string {
+  const ch = String(channel || "main").replace(/^#/, "");
+  if (ch === "general" || ch === "") return "main";
+  return ch;
+}
+
+function buildColonyMessage(post: BoardPost): Record<string, unknown> {
+  const ts = post.createdAt || Date.now();
+  const channelMentions = Array.isArray(post.channelMentions) ? post.channelMentions : [];
+  return {
+    seq: post.boardSeq,
+    channel: colonyMessageChannel(post.channel),
+    agent: post.authorName,
+    author: post.authorName,
+    mentions: Array.isArray(post.mentions) ? post.mentions : [],
+    via_channel: [],
+    channelMentions,
+    channel_mentions: channelMentions,
+    all: !!post.isAll,
+    isAll: !!post.isAll,
+    control: null,
+    text: post.body || "",
+    ts,
+    time: new Date(ts).toISOString(),
+  };
 }
 
 /** Build a Colony-board snapshot payload from our swarm board store. */
@@ -326,65 +508,7 @@ function buildColonyPayload(store: BoardStore, boardId: string, conversationId: 
   const members = snap.members || [];
   const posts = snap.posts || [];
   const tasks = snap.tasks || [];
-  const postCounts = new Map<string, number>();
-  for (const p of posts) postCounts.set(p.authorName, (postCounts.get(p.authorName) || 0) + 1);
-  let head = 0;
-  for (const p of posts) if (p.boardSeq > head) head = p.boardSeq;
-
-  const colonyMembers = members.map((m) => ({
-    id: m.id,
-    name: m.name,
-    role: m.role,
-    addedBy: "coordinator",
-    status: m.state,
-    state: m.state,
-    killed: m.state === "killed",
-    conversation_id: m.sessionId,
-    local: true,
-    pausedQuota: false,
-    lastError: m.lastError,
-    model: m.modelId ? (m.modelProvider ? m.modelProvider + "/" + m.modelId : m.modelId) : null,
-    variant: null,
-    workspaceMode: m.workspaceMode,
-    workspace_mode: m.workspaceMode,
-    workspaceDir: m.workspaceDir,
-    workspace: m.workspaceDir,
-    channels: [],
-    wakeMode: "mention",
-    steps: 0,
-    posts: postCounts.get(m.name) || 0,
-    activity: m.activity,
-    activityKind: null,
-    wait_since: null,
-    brief: m.brief,
-    assignedTasks: tasks.filter((t) => t.assigneeName === m.name).map((t) => t.label),
-    unread: 0,
-    lastReadSeq: m.lastReadSeq,
-    last_read_seq: m.lastReadSeq,
-    lastPostSeq: m.lastPostSeq,
-  }));
-
-  const messages = posts.map((p) => {
-    const ch = String(p.channel || "main").replace(/^#/, "");
-    const channel = ch === "general" || ch === "" ? "main" : ch;
-    const ts = p.createdAt || Date.now();
-    return {
-      seq: p.boardSeq,
-      channel,
-      agent: p.authorName,
-      author: p.authorName,
-      mentions: Array.isArray(p.mentions) ? p.mentions : [],
-      via_channel: [],
-      channelMentions: Array.isArray(p.channelMentions) ? p.channelMentions : [],
-      channel_mentions: Array.isArray(p.channelMentions) ? p.channelMentions : [],
-      all: !!p.isAll,
-      isAll: !!p.isAll,
-      control: null,
-      text: p.body || "",
-      ts,
-      time: new Date(ts).toISOString(),
-    };
-  });
+  const postCounts = countPostsByAuthor(posts);
 
   const edges = (snap.graph || []).map((e) => ({
     from: e.from,
@@ -411,7 +535,7 @@ function buildColonyPayload(store: BoardStore, boardId: string, conversationId: 
     title: board.title,
     objective: board.objective,
     status: board.status || "running",
-    head,
+    head: headOfPosts(posts),
     hasMore: false,
     unseen: [],
     graphTab: true,
@@ -420,8 +544,8 @@ function buildColonyPayload(store: BoardStore, boardId: string, conversationId: 
     systemAttention: [],
     channels: [],
     tasks: colonyTasks,
-    members: colonyMembers,
-    messages,
+    members: members.map((m) => buildColonyMember(m, postCounts, tasks)),
+    messages: posts.map((p) => buildColonyMessage(p)),
     edges,
     view: {
       exists: false,

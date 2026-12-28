@@ -153,11 +153,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
         },
         async execute(args: { limit?: number }, ctx: ToolContextLike) {
           const { board } = manager.ensureBoard(ctx.sessionID);
-          try {
-            manager.sweepIdleWorkers();
-          } catch {
-            // best-effort sweep
-          }
+          sweepIdleWorkersQuietly(manager);
           const snapshot = store.getSnapshot(board.id, args.limit ?? 20);
           return JSON.stringify(
             { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...snapshot },
@@ -328,13 +324,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
       output: { headers: Record<string, string> },
     ) => {
       if (!output.headers) output.headers = {};
-      const sessionId = input?.sessionID;
-      if (sessionId) output.headers["X-Session-Id"] = String(sessionId);
-      const role = normalizeRole(input?.agent);
-      if (role) output.headers["X-Swarm-Agent"] = role;
-      if (process.env.OPENCODE_SWARM_FREE_ONLY === "1") {
-        output.headers["X-Swarm-Free-Only"] = "1";
-      }
+      applyCommonChatHeaders(output.headers, input?.sessionID, input?.agent);
     },
 
     "tool.execute.after": async (input: { tool: string; sessionID: string }) => {
@@ -346,29 +336,15 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
       input: { sessionID?: string; type?: string; pattern?: string | string[] },
       output: { status: "ask" | "deny" | "allow" },
     ) => {
-      if (!config.enforceClaims || !input.sessionID) return;
-      if (input.type !== "edit" && input.type !== "write") return;
-      const resolved = store.resolveBoardForSession(input.sessionID);
-      if (!resolved) return;
-      const patterns = Array.isArray(input.pattern) ? input.pattern : input.pattern ? [input.pattern] : [];
-      for (const p of patterns) {
-        const conflicts = store.findClaimConflicts(resolved.board.id, p, resolved.member.name);
-        if (conflicts.length > 0) {
-          output.status = "deny";
-          return;
-        }
-      }
+      if (!config.enforceClaims) return;
+      denyOnClaimConflict(store, input, output);
     },
 
     dispose: async () => {
       if (holdsRpc) await releaseSharedRpc();
       if (holdsHttp) await releaseSharedHttpServer();
       unpublishSharedRuntime(store, manager);
-      try {
-        store.close();
-      } catch {
-        // ignore close errors
-      }
+      closeStoreQuietly(store);
     },
   };
 }
@@ -484,32 +460,44 @@ async function releaseSharedHttpServer(): Promise<void> {
   }
 }
 
+function isDisposableRegistration(value: unknown): value is { dispose: () => void | Promise<void> } {
+  if (!value || typeof value !== "object") return false;
+  return typeof (value as { dispose?: unknown }).dispose === "function";
+}
+
+async function registerSharedRpc(rpcApi: any): Promise<boolean> {
+  try {
+    const rpcReg = await rpcApi.register(SWARM_RPC_DEF, rpcHandlers);
+    sharedRpcRegistered = true;
+    if (isDisposableRegistration(rpcReg)) {
+      sharedRpcCleanup = () => rpcReg.dispose();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function beginSharedRpcInit(rpcApi: any): Promise<boolean> {
+  const init = (async () => {
+    try {
+      return await registerSharedRpc(rpcApi);
+    } finally {
+      sharedRpcInit = null;
+    }
+  })();
+  sharedRpcInit = init;
+  return init;
+}
+
 async function acquireSharedRpc(rpcApi: any): Promise<boolean> {
   if (!rpcApi || typeof rpcApi.register !== "function") return false;
   if (sharedRpcRegistered) {
     sharedRpcRefs += 1;
     return true;
   }
-  if (sharedRpcInit) {
-    const ok = await sharedRpcInit;
-    if (ok) sharedRpcRefs += 1;
-    return ok;
-  }
-  sharedRpcInit = (async () => {
-    try {
-      const rpcReg = await rpcApi.register(SWARM_RPC_DEF, rpcHandlers);
-      sharedRpcRegistered = true;
-      if (rpcReg && typeof rpcReg === "object" && typeof rpcReg.dispose === "function") {
-        sharedRpcCleanup = () => rpcReg.dispose();
-      }
-      return true;
-    } catch {
-      return false;
-    } finally {
-      sharedRpcInit = null;
-    }
-  })();
-  const ok = await sharedRpcInit;
+  const pending = sharedRpcInit ?? beginSharedRpcInit(rpcApi);
+  const ok = await pending;
   if (ok) sharedRpcRefs += 1;
   return ok;
 }
@@ -518,49 +506,84 @@ async function releaseSharedRpc(): Promise<void> {
   sharedRpcRefs = Math.max(0, sharedRpcRefs - 1);
   if (sharedRpcRefs > 0) return;
   sharedRpcRegistered = false;
+  await runSharedRpcCleanup();
+}
+
+async function runSharedRpcCleanup(): Promise<void> {
   const cleanup = sharedRpcCleanup;
   sharedRpcCleanup = null;
-  if (cleanup) {
-    try {
-      await cleanup();
-    } catch {
-      // ignore RPC cleanup errors
+  if (!cleanup) return;
+  try {
+    await cleanup();
+  } catch {
+    // ignore RPC cleanup errors
+  }
+}
+
+function removeSharedRuntimeEntry(store: BoardStore, manager: SwarmManager) {
+  for (let i = sharedRuntimes.length - 1; i >= 0; i--) {
+    const rt = sharedRuntimes[i]!;
+    if (rt.store === store && rt.manager === manager) {
+      sharedRuntimes.splice(i, 1);
     }
   }
 }
 
-function unpublishSharedRuntime(store: BoardStore, manager: SwarmManager) {
-  for (let i = sharedRuntimes.length - 1; i >= 0; i--) {
-    if (sharedRuntimes[i]!.store === store && sharedRuntimes[i]!.manager === manager) {
-      sharedRuntimes.splice(i, 1);
-    }
-  }
+function forgetScannedDbPath(store: BoardStore) {
   if (store.dbPath && store.dbPath !== ":memory:") {
     scannedDbPaths.delete(store.dbPath);
   }
-  if (sharedStore === store) {
-    const next = sharedRuntimes[sharedRuntimes.length - 1] ?? null;
-    sharedStore = next?.store ?? null;
-    sharedManager = next?.manager ?? null;
-  }
+}
+
+function refreshSharedRuntimePointers(store: BoardStore) {
+  if (sharedStore !== store) return;
+  const next = sharedRuntimes[sharedRuntimes.length - 1] ?? null;
+  sharedStore = next?.store ?? null;
+  sharedManager = next?.manager ?? null;
+}
+
+function unpublishSharedRuntime(store: BoardStore, manager: SwarmManager) {
+  removeSharedRuntimeEntry(store, manager);
+  forgetScannedDbPath(store);
+  refreshSharedRuntimePointers(store);
+}
+
+function rpcRuntimeSessionClient(): SessionClient {
+  return {
+    session: {
+      async create() {
+        throw new Error("session client unavailable in RPC runtime");
+      },
+    },
+  } as SessionClient;
+}
+
+function resolveRuntimeHint(worktreeHint?: string): string {
+  if (typeof worktreeHint === "string" && worktreeHint) return worktreeHint;
+  return process.cwd();
+}
+
+function bootstrapSharedRuntime(worktreeHint?: string) {
+  const hint = resolveRuntimeHint(worktreeHint);
+  const store = new BoardStore(hint);
+  const manager = new SwarmManager(store, rpcRuntimeSessionClient(), hint);
+  sharedStore = store;
+  sharedManager = manager;
+  sharedRuntimes.push({ store, manager });
+}
+
+function attachExistingSharedRuntime() {
+  if (!sharedStore) return;
+  if (!sharedManager) return;
+  if (sharedRuntimes.length > 0) return;
+  sharedRuntimes.push({ store: sharedStore, manager: sharedManager });
 }
 
 function ensureSharedRuntime(worktreeHint?: string): SharedRuntime {
   if (sharedRuntimes.length === 0 && !sharedStore) {
-    const hint =
-      typeof worktreeHint === "string" && worktreeHint ? worktreeHint : process.cwd();
-    sharedStore = new BoardStore(hint);
-    sharedManager = new SwarmManager(sharedStore, {
-      session: {
-        async create() {
-          throw new Error("session client unavailable in RPC runtime");
-        },
-      },
-    } as SessionClient, hint);
-    sharedRuntimes.push({ store: sharedStore, manager: sharedManager });
-  }
-  if (sharedRuntimes.length === 0 && sharedStore && sharedManager) {
-    sharedRuntimes.push({ store: sharedStore, manager: sharedManager });
+    bootstrapSharedRuntime(worktreeHint);
+  } else if (sharedRuntimes.length === 0) {
+    attachExistingSharedRuntime();
   }
   return sharedRuntimes[sharedRuntimes.length - 1]!;
 }
@@ -579,7 +602,9 @@ const scannedDbPaths = new Set<string>();
  * one worktree (home dir, repo dir, …) must be visible to the panel of a
  * session booted under a different worktree hash.
  */
-function scanDiskRuntimes(): void {
+const RUNTIME_DIR_ENTRY = /^[0-9a-f]{16}$/;
+
+function collectRuntimeScanBases(): Set<string> {
   const bases = new Set<string>([
     path.join(os.homedir(), ".opencode-mote"),
     path.join(os.homedir(), ".opencode-swarm-board"),
@@ -588,90 +613,150 @@ function scanDiskRuntimes(): void {
     const p = rt.store.dbPath;
     if (p && p !== ":memory:") bases.add(path.dirname(path.dirname(p)));
   }
-  for (const base of bases) {
-    let entries: string[] = [];
-    try {
-      entries = fs.readdirSync(base);
-    } catch {
-      continue;
-    }
-    for (const entry of entries.sort()) {
-      if (!/^[0-9a-f]{16}$/.test(entry)) continue;
-      const dbPath = path.join(base, entry, "board.db");
-      if (scannedDbPaths.has(dbPath)) continue;
-      if (sharedRuntimes.some((r) => r.store.dbPath === dbPath)) {
-        scannedDbPaths.add(dbPath);
-        continue;
-      }
-      if (!fs.existsSync(dbPath)) continue;
-      scannedDbPaths.add(dbPath);
-      try {
-        const store = new BoardStore(dbPath);
-        const manager = new SwarmManager(store, {
-          session: {
-            async create() {
-              throw new Error("session client unavailable in scanned runtime");
-            },
-          },
-        } as SessionClient, base);
-        sharedRuntimes.push({ store, manager });
-      } catch {
-        // skip unreadable store
-      }
-    }
+  return bases;
+}
+
+function listRuntimeBaseEntries(base: string): string[] {
+  try {
+    return fs.readdirSync(base);
+  } catch {
+    return [];
   }
 }
 
-export function pickBestRuntime(sessionId?: string | null): { store: BoardStore; manager: SwarmManager; boardId: string | null } {
+function isTrackedRuntimeDbPath(dbPath: string): boolean {
+  if (scannedDbPaths.has(dbPath)) return true;
+  if (!sharedRuntimes.some((r) => r.store.dbPath === dbPath)) return false;
+  scannedDbPaths.add(dbPath);
+  return true;
+}
+
+function scannedRuntimeSessionClient(): SessionClient {
+  return {
+    session: {
+      async create() {
+        throw new Error("session client unavailable in scanned runtime");
+      },
+    },
+  } as SessionClient;
+}
+
+function registerScannedRuntime(dbPath: string, base: string) {
+  scannedDbPaths.add(dbPath);
+  try {
+    const store = new BoardStore(dbPath);
+    const manager = new SwarmManager(store, scannedRuntimeSessionClient(), base);
+    sharedRuntimes.push({ store, manager });
+  } catch {
+    // skip unreadable store
+  }
+}
+
+function scanRuntimeBase(base: string) {
+  for (const entry of listRuntimeBaseEntries(base).sort()) {
+    if (!RUNTIME_DIR_ENTRY.test(entry)) continue;
+    const dbPath = path.join(base, entry, "board.db");
+    if (isTrackedRuntimeDbPath(dbPath)) continue;
+    if (!fs.existsSync(dbPath)) continue;
+    registerScannedRuntime(dbPath, base);
+  }
+}
+
+function scanDiskRuntimes(): void {
+  for (const base of collectRuntimeScanBases()) {
+    scanRuntimeBase(base);
+  }
+}
+
+interface RuntimePick {
+  store: BoardStore;
+  manager: SwarmManager;
+  boardId: string | null;
+}
+
+interface BoardCandidate {
+  store: BoardStore;
+  manager: SwarmManager;
+  boardId: string;
+  updatedAt: number;
+  active: boolean;
+}
+
+function fallbackRuntimePick(): RuntimePick {
+  const fallback = sharedRuntimes[0]!;
+  return { store: fallback.store, manager: fallback.manager, boardId: null };
+}
+
+function resolveSessionInRuntime(rt: SharedRuntime, sessionId: string, wantCoordinator: boolean): RuntimePick | null {
+  try {
+    const resolved = rt.store.resolveBoardForSession(sessionId);
+    if (!resolved) return null;
+    if (wantCoordinator && resolved.member.role !== "coordinator") return null;
+    return { store: rt.store, manager: rt.manager, boardId: resolved.board.id };
+  } catch {
+    // skip unreadable runtime
+    return null;
+  }
+}
+
+function findSessionRuntime(sessionId: string, wantCoordinator: boolean): RuntimePick | null {
+  for (const rt of sharedRuntimes) {
+    const pick = resolveSessionInRuntime(rt, sessionId, wantCoordinator);
+    if (pick) return pick;
+  }
+  return null;
+}
+
+function pickRuntimeForSession(sessionId: string): RuntimePick | null {
+  // Session-locked lookup: coordinator match first, then any member.
+  return findSessionRuntime(sessionId, true) ?? findSessionRuntime(sessionId, false);
+}
+
+function runtimeBoardCandidate(rt: SharedRuntime): BoardCandidate | null {
+  try {
+    const activeId = rt.manager.getActiveBoardId();
+    const board = activeId ? rt.store.getBoard(activeId) : rt.store.getLatestBoard();
+    if (!board) return null;
+    return {
+      store: rt.store,
+      manager: rt.manager,
+      boardId: board.id,
+      updatedAt: board.updatedAt ?? 0,
+      active: Boolean(activeId && board.id === activeId),
+    };
+  } catch {
+    // skip unreadable runtime
+    return null;
+  }
+}
+
+function isBetterCandidate(best: BoardCandidate | null, candidate: BoardCandidate): boolean {
+  if (!best) return true;
+  if (candidate.active !== best.active) return candidate.active;
+  return candidate.updatedAt > best.updatedAt;
+}
+
+function pickBestBoardRuntime(): RuntimePick | null {
+  let best: BoardCandidate | null = null;
+  for (const rt of sharedRuntimes) {
+    const candidate = runtimeBoardCandidate(rt);
+    if (candidate && isBetterCandidate(best, candidate)) best = candidate;
+  }
+  if (!best) return null;
+  return { store: best.store, manager: best.manager, boardId: best.boardId };
+}
+
+export function pickBestRuntime(sessionId?: string | null): {
+  store: BoardStore;
+  manager: SwarmManager;
+  boardId: string | null;
+} {
   ensureSharedRuntime();
   scanDiskRuntimes();
   if (sessionId) {
-    // Session-locked lookup: coordinator match first, then any member.
-    for (const wantCoordinator of [true, false]) {
-      for (const rt of sharedRuntimes) {
-        try {
-          const resolved = rt.store.resolveBoardForSession(sessionId);
-          if (resolved && (!wantCoordinator || resolved.member.role === "coordinator")) {
-            return { store: rt.store, manager: rt.manager, boardId: resolved.board.id };
-          }
-        } catch {
-          // skip unreadable runtime
-        }
-      }
-    }
-    const fallback = sharedRuntimes[0]!;
-    return { store: fallback.store, manager: fallback.manager, boardId: null };
+    return pickRuntimeForSession(sessionId) ?? fallbackRuntimePick();
   }
-  let best: { store: BoardStore; manager: SwarmManager; boardId: string; updatedAt: number; active: boolean } | null =
-    null;
-  for (const rt of sharedRuntimes) {
-    try {
-      const activeId = rt.manager.getActiveBoardId();
-      const board = activeId ? rt.store.getBoard(activeId) : rt.store.getLatestBoard();
-      if (!board) continue;
-      const isActive = Boolean(activeId && board.id === activeId);
-      if (
-        !best ||
-        (isActive && !best.active) ||
-        (isActive === best.active && board.updatedAt > best.updatedAt)
-      ) {
-        best = {
-          store: rt.store,
-          manager: rt.manager,
-          boardId: board.id,
-          updatedAt: board.updatedAt ?? 0,
-          active: isActive,
-        };
-      }
-    } catch {
-      // skip unreadable runtime
-    }
-  }
-  if (best) {
-    return { store: best.store, manager: best.manager, boardId: best.boardId };
-  }
-  const fallback = sharedRuntimes[0]!;
-  return { store: fallback.store, manager: fallback.manager, boardId: null };
+  return pickBestBoardRuntime() ?? fallbackRuntimePick();
 }
 
 /**
@@ -694,22 +779,20 @@ function sessionIdFromRpcInput(input: unknown): string | null {
   return typeof v === "string" && v ? v : null;
 }
 
+function emptyRpcSnapshot() {
+  return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+}
+
 const rpcHandlers = {
   getSnapshot: async (input: unknown) => {
     try {
       const { store, manager, boardId } = pickBestRuntime(sessionIdFromRpcInput(input));
-      try {
-        manager.sweepIdleWorkers();
-      } catch {
-        // best-effort sweep
-      }
-      if (!boardId) {
-        return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
-      }
+      sweepIdleWorkersQuietly(manager);
+      if (!boardId) return emptyRpcSnapshot();
       const snap = store.getSnapshot(boardId, 50);
       return { ...(snap ?? {}), boardUrl: sharedBoardUrl ?? "" };
     } catch {
-      return { board: null, empty: true, boardUrl: sharedBoardUrl ?? "", members: [], posts: [], tasks: [], claims: [], graph: [] };
+      return emptyRpcSnapshot();
     }
   },
   getBoardInfo: async (input: unknown) => {
@@ -754,14 +837,46 @@ function normalizeRole(agentName: unknown): string | null {
 
 const KIND_ENUM = ["brief", "progress", "handoff", "question", "verdict", "done", "alert", "system"];
 
+function nonBlankString(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  if (value.trim() === "") return null;
+  return value;
+}
+
 /** Extracts a usable absolute directory string from a V2 ctx.worktree object or string. */
 function normalizeWorktreePath(value: any): string {
-  if (typeof value === "string" && value.trim() !== "") return value;
+  const direct = nonBlankString(value);
+  if (direct) return direct;
   if (value && typeof value === "object") {
-    if (typeof value.directory === "string" && value.directory.trim() !== "") return value.directory;
-    if (typeof value.path === "string" && value.path.trim() !== "") return value.path;
+    return nonBlankString(value.directory) ?? nonBlankString(value.path) ?? process.cwd();
   }
   return process.cwd();
+}
+
+function buildV2CreateBody(input: any, fallbackDir: string) {
+  const body = input?.body ?? {};
+  return {
+    ...(body.parentID ? { parentID: body.parentID } : {}),
+    ...(body.title ? { title: body.title } : {}),
+    ...(body.agent ? { agent: body.agent } : {}),
+    location: { directory: input?.query?.directory ?? fallbackDir },
+    ...(body.model ? { model: { providerID: body.model.providerID, id: body.model.modelID } } : {}),
+  };
+}
+
+function findV2TextPart(input: any): any {
+  const parts: any[] = input?.body?.parts ?? [];
+  return parts.find((p) => p?.type === "text");
+}
+
+function buildV2PromptArgs(input: any, textPart: any) {
+  const agent = input?.body?.agent;
+  return {
+    sessionID: input.path.id,
+    text: textPart?.text ?? "",
+    ...(agent ? { agent } : {}),
+    delivery: "queue",
+  };
 }
 
 /**
@@ -769,90 +884,138 @@ function normalizeWorktreePath(value: any): string {
  * create/prompt/interrupt with flat args) into the SDK-shaped SessionClient
  * that SwarmManager expects, so worker spawning works on desktop V2.
  */
-function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | null {
-  const s = ctx?.session;
-  if (!s || typeof s !== "object") return null;
-  const hasAny = [s.create, s.prompt, s.promptAsync, s.interrupt].some((fn) => typeof fn === "function");
-  if (!hasAny) return null;
-  const client: SessionClient = {
-    session: {
-      async create(input) {
-        if (typeof s.create !== "function") throw new Error("ctx.session.create unavailable in this runtime.");
-        const body = input?.body ?? {};
-        const created = await s.create({
-          ...(body.parentID ? { parentID: body.parentID } : {}),
-          ...(body.title ? { title: body.title } : {}),
-          ...(body.agent ? { agent: body.agent } : {}),
-          location: { directory: input?.query?.directory ?? fallbackDir },
-          ...(body.model
-            ? { model: { providerID: body.model.providerID, id: body.model.modelID } }
-            : {}),
-        });
-        const id = created?.id ?? created?.data?.id;
-        return { data: id ? { id } : undefined, id };
-      },
-      async promptAsync(input) {
-        if (typeof s.prompt !== "function") throw new Error("ctx.session.prompt unavailable in this runtime.");
-        const textPart = (input?.body?.parts ?? []).find((p) => p?.type === "text");
-        return s.prompt({
-          sessionID: input.path.id,
-          text: textPart?.text ?? "",
-          ...(input?.body?.agent ? { agent: input.body.agent } : {}),
-          delivery: "queue",
-        });
-      },
-      async abort(input) {
-        if (typeof s.interrupt === "function") {
-          return s.interrupt({ sessionID: input.path.id });
-        }
-        return undefined;
-      },
-    },
-  };
-  return client;
+function hasV2SessionMethods(s: any): boolean {
+  const methods = [s.create, s.prompt, s.promptAsync, s.interrupt];
+  return methods.some((fn) => typeof fn === "function");
 }
 
-async function setupV2(ctx: any) {
-  const registrations: Array<{ dispose?: () => void }> = [];
-  const sessionAgents = new Map<string, string>();
-  const worktree: string = normalizeWorktreePath(ctx?.worktree ?? ctx?.directory);
-  const config: SwarmBoardConfig = {};
-  const store = new BoardStore(worktree, config.dataDir);
-  const stubClient: SessionClient = {
+function buildV2CreateMethod(s: any, fallbackDir: string) {
+  return async (input: any) => {
+    if (typeof s.create !== "function") throw new Error("ctx.session.create unavailable in this runtime.");
+    const created = await s.create(buildV2CreateBody(input, fallbackDir));
+    const id = created?.id ?? created?.data?.id;
+    return { data: id ? { id } : undefined, id };
+  };
+}
+
+function buildV2PromptAsyncMethod(s: any) {
+  return async (input: any) => {
+    if (typeof s.prompt !== "function") throw new Error("ctx.session.prompt unavailable in this runtime.");
+    return s.prompt(buildV2PromptArgs(input, findV2TextPart(input)));
+  };
+}
+
+function buildV2AbortMethod(s: any) {
+  return async (input: any) => {
+    if (typeof s.interrupt !== "function") return undefined;
+    return s.interrupt({ sessionID: input.path.id });
+  };
+}
+
+function buildV2SessionClient(s: any, fallbackDir: string): SessionClient {
+  return {
     session: {
-      async create() {
-        throw new Error("swarm_add requires a session client (available on V1 server runtime)");
-      },
+      create: buildV2CreateMethod(s, fallbackDir),
+      promptAsync: buildV2PromptAsyncMethod(s),
+      abort: buildV2AbortMethod(s),
     },
   };
-  const client: SessionClient =
-    createV2SessionClient(ctx, worktree) ?? (ctx?.client as SessionClient | undefined) ?? stubClient;
-  const manager = new SwarmManager(store, client, worktree, config);
-  publishSharedRuntime(store, manager);
-  let boardUrl: string | null = null;
-  let holdsHttp = false;
-  boardUrl = await acquireSharedHttpServer(6199, store, manager);
-  holdsHttp = boardUrl !== null;
+}
 
-  let holdsRpc = false;
-  try {
-    holdsRpc = await acquireSharedRpc(ctx?.rpc);
-  } catch (err) {
-    console.warn("[swarm-board] rpc register failed", String((err as any)?.message ?? err));
+function createV2SessionClient(ctx: any, fallbackDir: string): SessionClient | null {
+  const s = ctx?.session;
+  if (!s) return null;
+  if (typeof s !== "object") return null;
+  if (!hasV2SessionMethods(s)) return null;
+  return buildV2SessionClient(s, fallbackDir);
+}
+
+function applyCommonChatHeaders(headers: Record<string, string>, sessionId: string | undefined, rawAgent: unknown) {
+  if (sessionId) headers["X-Session-Id"] = String(sessionId);
+  const role = normalizeRole(rawAgent);
+  if (role) headers["X-Swarm-Agent"] = role;
+  if (process.env.OPENCODE_SWARM_FREE_ONLY === "1") {
+    headers["X-Swarm-Free-Only"] = "1";
   }
+}
 
-  const runTool = async (name: string, input: any, tctx: any): Promise<string> => {
-    const sessionId = String(tctx?.sessionID ?? tctx?.sessionId ?? input?.sessionID ?? "");
-    if (!sessionId) throw new Error(`Tool ${name} requires a sessionID in context.`);
-    if (name !== "swarm_start") {
-      try {
-        manager.onToolActivity(sessionId, name);
-      } catch {
-        // best-effort heartbeat
-      }
-    }
-    switch (name) {
-      case "swarm_start": {
+function sweepIdleWorkersQuietly(manager: SwarmManager) {
+  try {
+    manager.sweepIdleWorkers();
+  } catch {
+    // best-effort sweep
+  }
+}
+
+function closeStoreQuietly(store: BoardStore) {
+  try {
+    store.close();
+  } catch {
+    // ignore close errors
+  }
+}
+
+const EDIT_PERMISSION_TYPES = new Set(["edit", "write"]);
+
+function normalizeClaimPatterns(pattern: string | string[] | undefined): string[] {
+  if (Array.isArray(pattern)) return pattern;
+  if (!pattern) return [];
+  return [pattern];
+}
+
+function hasClaimConflict(store: BoardStore, boardId: string, memberName: string, patterns: string[]): boolean {
+  return patterns.some((p) => store.findClaimConflicts(boardId, p, memberName).length > 0);
+}
+
+function denyOnClaimConflict(
+  store: BoardStore,
+  input: { sessionID?: string; type?: string; pattern?: string | string[] },
+  output: { status: "ask" | "deny" | "allow" },
+) {
+  if (!input.sessionID) return;
+  if (!EDIT_PERMISSION_TYPES.has(String(input.type))) return;
+  const resolved = store.resolveBoardForSession(input.sessionID);
+  if (!resolved) return;
+  const patterns = normalizeClaimPatterns(input.pattern);
+  if (hasClaimConflict(store, resolved.board.id, resolved.member.name, patterns)) {
+    output.status = "deny";
+  }
+}
+
+interface V2ToolDeps {
+  store: BoardStore;
+  manager: SwarmManager;
+  worktree: string;
+  boardUrl: string | null;
+}
+
+type V2ToolHandler = (sessionId: string, input: any) => Promise<string>;
+
+function resolveToolSessionId(tctx: any, input: any): string {
+  return String(tctx?.sessionID ?? tctx?.sessionId ?? input?.sessionID ?? "");
+}
+
+function notifyToolActivity(manager: SwarmManager, sessionId: string, name: string) {
+  try {
+    manager.onToolActivity(sessionId, name);
+  } catch {
+    // best-effort heartbeat
+  }
+}
+
+function toolSpawnModel(input: any) {
+  if (input.providerID && input.modelID) {
+    return { providerID: input.providerID, modelID: input.modelID };
+  }
+  return undefined;
+}
+
+function createV2ToolHandlers(deps: V2ToolDeps): Map<string, V2ToolHandler> {
+  const { store, manager, worktree, boardUrl } = deps;
+  return new Map<string, V2ToolHandler>([
+    [
+      "swarm_start",
+      async (sessionId, input) => {
         const { board, tasks } = manager.ensureBoard(sessionId, input?.title, input?.objective, {
           plan: input?.plan,
           tasks: Array.isArray(input?.tasks) ? input.tasks : undefined,
@@ -869,8 +1032,11 @@ async function setupV2(ctx: any) {
           null,
           2,
         );
-      }
-      case "swarm_add": {
+      },
+    ],
+    [
+      "swarm_add",
+      async (sessionId, input) => {
         const { board } = manager.ensureBoard(sessionId);
         const { member, post, task } = await manager.spawnWorker({
           boardId: board.id,
@@ -880,10 +1046,7 @@ async function setupV2(ctx: any) {
           agent: input.agent,
           brief: input.brief,
           workspaceMode: input.workspace,
-          model:
-            input.providerID && input.modelID
-              ? { providerID: input.providerID, modelID: input.modelID }
-              : undefined,
+          model: toolSpawnModel(input),
         });
         return JSON.stringify(
           {
@@ -895,26 +1058,31 @@ async function setupV2(ctx: any) {
           null,
           2,
         );
-      }
-      case "swarm_status": {
+      },
+    ],
+    [
+      "swarm_status",
+      async (sessionId, input) => {
         const { board } = manager.ensureBoard(sessionId);
-        try {
-          manager.sweepIdleWorkers();
-        } catch {
-          // best-effort sweep
-        }
+        sweepIdleWorkersQuietly(manager);
         return JSON.stringify(
           { url: boardUrl ?? sharedBoardUrl, spannercg: detectSpannerCG(worktree), ...store.getSnapshot(board.id, input?.limit ?? 20) },
           null,
           2,
         );
-      }
-      case "swarm_kill": {
+      },
+    ],
+    [
+      "swarm_kill",
+      async (sessionId, input) => {
         const { board } = manager.ensureBoard(sessionId);
         const member = await manager.killWorker(board.id, input.name);
         return JSON.stringify({ killed: member.name, state: member.state }, null, 2);
-      }
-      case "board_post": {
+      },
+    ],
+    [
+      "board_post",
+      async (sessionId, input) => {
         const { post, woken, skipped } = await manager.postAndNotify({
           sessionId,
           body: input.body,
@@ -927,12 +1095,22 @@ async function setupV2(ctx: any) {
           null,
           2,
         );
-      }
-      case "board_read": {
+      },
+    ],
+    [
+      "board_read",
+      async (sessionId, input) => {
         const { board } = manager.ensureBoard(sessionId);
-        return JSON.stringify(store.readPosts({ boardId: board.id, since: input?.since, limit: input?.limit, channel: input?.channel, seqs: input?.seqs }), null, 2);
-      }
-      case "board_claim": {
+        return JSON.stringify(
+          store.readPosts({ boardId: board.id, since: input?.since, limit: input?.limit, channel: input?.channel, seqs: input?.seqs }),
+          null,
+          2,
+        );
+      },
+    ],
+    [
+      "board_claim",
+      async (sessionId, input) => {
         const { board, member } = manager.ensureBoard(sessionId);
         if (input.action === "list") return JSON.stringify({ claims: store.listClaims(board.id) }, null, 2);
         if (!input.glob) throw new Error("glob is required for claim/release.");
@@ -940,8 +1118,11 @@ async function setupV2(ctx: any) {
           return JSON.stringify({ claimed: store.claimGlob(board.id, input.glob, member.name, sessionId) }, null, 2);
         }
         return JSON.stringify({ released: store.releaseGlob(board.id, input.glob, member.name), glob: input.glob }, null, 2);
-      }
-      case "board_task": {
+      },
+    ],
+    [
+      "board_task",
+      async (sessionId, input) => {
         const { board, member } = manager.ensureBoard(sessionId);
         if (input.action === "list") return JSON.stringify({ tasks: store.listTasks(board.id) }, null, 2);
         if (input.action === "create") {
@@ -963,170 +1144,247 @@ async function setupV2(ctx: any) {
           null,
           2,
         );
-      }
-      default:
-        throw new Error(`Unknown tool: ${name}`);
-    }
+      },
+    ],
+  ]);
+}
+
+function createV2RunTool(manager: SwarmManager, handlers: Map<string, V2ToolHandler>) {
+  return async (name: string, input: any, tctx: any): Promise<string> => {
+    const sessionId = resolveToolSessionId(tctx, input);
+    if (!sessionId) throw new Error(`Tool ${name} requires a sessionID in context.`);
+    if (name !== "swarm_start") notifyToolActivity(manager, sessionId, name);
+    const handler = handlers.get(name);
+    if (!handler) throw new Error(`Unknown tool: ${name}`);
+    return handler(sessionId, input);
   };
+}
 
-  const toolDefs: Array<{ name: string; description: string; input: Record<string, any> }> = [
-    {
-      name: "swarm_start",
-      description: "Initialize or update the swarm board for the current session (optionally recording a plan and task list).",
-      input: {
-        type: "object",
-        properties: {
-          title: { type: "string" },
-          objective: { type: "string" },
-          plan: { type: "string" },
-          tasks: { type: "array", items: { type: "string" } },
-        },
+const V2_TOOL_DEFS: Array<{ name: string; description: string; input: Record<string, any> }> = [
+  {
+    name: "swarm_start",
+    description: "Initialize or update the swarm board for the current session (optionally recording a plan and task list).",
+    input: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        objective: { type: "string" },
+        plan: { type: "string" },
+        tasks: { type: "array", items: { type: "string" } },
       },
     },
-    {
-      name: "swarm_add",
-      description: "Spawn a persistent swarm worker session with a roster name, role, and brief.",
-      input: {
-        type: "object",
-        properties: {
-          name: { type: "string" },
-          role: { type: "string", default: "worker" },
-          agent: { type: "string" },
-          brief: { type: "string" },
-          workspace: { type: "string", enum: ["inherit", "share", "branch"] },
-          providerID: { type: "string" },
-          modelID: { type: "string" },
-        },
-        required: ["name", "brief"],
+  },
+  {
+    name: "swarm_add",
+    description: "Spawn a persistent swarm worker session with a roster name, role, and brief.",
+    input: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        role: { type: "string", default: "worker" },
+        agent: { type: "string" },
+        brief: { type: "string" },
+        workspace: { type: "string", enum: ["inherit", "share", "branch"] },
+        providerID: { type: "string" },
+        modelID: { type: "string" },
+      },
+      required: ["name", "brief"],
+    },
+  },
+  {
+    name: "swarm_status",
+    description: "Show current swarm board status, members, tasks, recent posts, and HTTP board URL.",
+    input: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
+  },
+  {
+    name: "swarm_kill",
+    description: "Terminate a swarm worker session and clean up its isolated workspace.",
+    input: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+  },
+  {
+    name: "board_post",
+    description: "Post to the shared swarm board; actionable @mentions wake idle workers without flooding the coordinator on progress posts.",
+    input: {
+      type: "object",
+      properties: {
+        body: { type: "string" },
+        kind: { type: "string", enum: KIND_ENUM },
+        channel: { type: "string" },
+        notify: { type: "boolean" },
+      },
+      required: ["body"],
+    },
+  },
+  {
+    name: "board_read",
+    description: "Read posts from the shared swarm board (48 KiB cap).",
+    input: {
+      type: "object",
+      properties: {
+        since: { type: "integer", minimum: 0 },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+        channel: { type: "string" },
+        seqs: { type: "array", items: { type: "integer", minimum: 1 } },
       },
     },
-    {
-      name: "swarm_status",
-      description: "Show current swarm board status, members, tasks, recent posts, and HTTP board URL.",
-      input: { type: "object", properties: { limit: { type: "integer", minimum: 1, maximum: 100 } } },
+  },
+  {
+    name: "board_claim",
+    description: "Claim or release an advisory file-glob write scope.",
+    input: {
+      type: "object",
+      properties: { action: { type: "string", enum: ["claim", "release", "list"] }, glob: { type: "string" } },
+      required: ["action"],
     },
-    {
-      name: "swarm_kill",
-      description: "Terminate a swarm worker session and clean up its isolated workspace.",
-      input: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
-    },
-    {
-      name: "board_post",
-      description: "Post to the shared swarm board; actionable @mentions wake idle workers without flooding the coordinator on progress posts.",
-      input: {
-        type: "object",
-        properties: {
-          body: { type: "string" },
-          kind: { type: "string", enum: KIND_ENUM },
-          channel: { type: "string" },
-          notify: { type: "boolean" },
-        },
-        required: ["body"],
+  },
+  {
+    name: "board_task",
+    description: "Create, assign, list, or update board tasks (closing requires verifier/reviewer).",
+    input: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["create", "update", "list"] },
+        label: { type: "string" },
+        seq: { type: "integer", minimum: 1 },
+        assignee: { type: "string" },
+        status: { type: "string", enum: ["open", "assigned", "done", "blocked"] },
       },
+      required: ["action"],
     },
-    {
-      name: "board_read",
-      description: "Read posts from the shared swarm board (48 KiB cap).",
-      input: {
-        type: "object",
-        properties: {
-          since: { type: "integer", minimum: 0 },
-          limit: { type: "integer", minimum: 1, maximum: 200 },
-          channel: { type: "string" },
-          seqs: { type: "array", items: { type: "integer", minimum: 1 } },
-        },
-      },
-    },
-    {
-      name: "board_claim",
-      description: "Claim or release an advisory file-glob write scope.",
-      input: {
-        type: "object",
-        properties: { action: { type: "string", enum: ["claim", "release", "list"] }, glob: { type: "string" } },
-        required: ["action"],
-      },
-    },
-    {
-      name: "board_task",
-      description: "Create, assign, list, or update board tasks (closing requires verifier/reviewer).",
-      input: {
-        type: "object",
-        properties: {
-          action: { type: "string", enum: ["create", "update", "list"] },
-          label: { type: "string" },
-          seq: { type: "integer", minimum: 1 },
-          assignee: { type: "string" },
-          status: { type: "string", enum: ["open", "assigned", "done", "blocked"] },
-        },
-        required: ["action"],
-      },
-    },
-  ];
+  },
+];
 
-  if (ctx?.tool?.transform) {
-    registrations.push(
-      await ctx.tool.transform((editor: any) => {
-        for (const def of toolDefs) {
-          editor.add({
-            name: def.name,
-            description: def.description,
-            input: def.input,
-            options: { codemode: false },
-            execute: async (input: any, tctx: any) => ({ content: await runTool(def.name, input, tctx) }),
-          });
-        }
-      }),
-    );
-  }
+interface DisposableRegistration {
+  dispose?: () => void;
+}
 
-  if (ctx?.session?.hook) {
-    registrations.push(
-      await ctx.session.hook("context", async (event: any) => {
-        const sid = event?.sessionID;
-        const agent = event?.agent;
-        if (sid && typeof agent === "string" && agent.trim()) {
-          sessionAgents.set(String(sid), agent.trim());
-          if (sessionAgents.size > 2000) {
-            const firstKey = sessionAgents.keys().next().value;
-            if (firstKey !== undefined) sessionAgents.delete(firstKey);
-          }
-        }
-      }),
-    );
-    registrations.push(
-      await ctx.session.hook("model.request", async (event: any) => {
-        if (!event?.headers) return;
-        const providerID = String(event?.model?.providerID || "").toLowerCase();
-        if (providerID && providerID !== "brain") return;
-        const sid = event?.sessionID;
-        if (sid) event.headers["X-Session-Id"] = String(sid);
-        const rawAgent = (sid && sessionAgents.get(String(sid))) || event?.agent;
-        const role = normalizeRole(rawAgent);
-        if (role) event.headers["X-Swarm-Agent"] = role;
-        if (process.env.OPENCODE_SWARM_FREE_ONLY === "1") {
-          event.headers["X-Swarm-Free-Only"] = "1";
-        }
-      }),
-    );
-  }
-
-  return () => {
-    for (const reg of registrations) {
-      try {
-        reg?.dispose?.();
-      } catch {
-        // ignore cleanup errors
-      }
-    }
-    if (holdsRpc) void releaseSharedRpc();
-    if (holdsHttp) void releaseSharedHttpServer();
-    unpublishSharedRuntime(store, manager);
+function disposeRegistrations(registrations: DisposableRegistration[]) {
+  for (const reg of registrations) {
     try {
-      store.close();
+      reg?.dispose?.();
     } catch {
-      // ignore
+      // ignore cleanup errors
     }
+  }
+}
+
+async function registerV2ToolTransform(
+  ctx: any,
+  runTool: (name: string, input: any, tctx: any) => Promise<string>,
+  registrations: DisposableRegistration[],
+) {
+  if (!ctx?.tool?.transform) return;
+  const registration = await ctx.tool.transform((editor: any) => {
+    for (const def of V2_TOOL_DEFS) {
+      editor.add({
+        name: def.name,
+        description: def.description,
+        input: def.input,
+        options: { codemode: false },
+        execute: async (input: any, tctx: any) => ({ content: await runTool(def.name, input, tctx) }),
+      });
+    }
+  });
+  registrations.push(registration);
+}
+
+function recordSessionAgent(sessionAgents: Map<string, string>, event: any) {
+  const sid = event?.sessionID;
+  const agent = typeof event?.agent === "string" ? event.agent.trim() : "";
+  if (!sid) return;
+  if (!agent) return;
+  sessionAgents.set(String(sid), agent);
+  if (sessionAgents.size > 2000) {
+    const firstKey = sessionAgents.keys().next().value;
+    if (firstKey !== undefined) sessionAgents.delete(firstKey);
+  }
+}
+
+function isBrainModelProvider(event: any): boolean {
+  const providerID = String(event?.model?.providerID || "").toLowerCase();
+  return !providerID || providerID === "brain";
+}
+
+function createModelRequestHook(sessionAgents: Map<string, string>) {
+  return async (event: any) => {
+    if (!event?.headers) return;
+    if (!isBrainModelProvider(event)) return;
+    const sid = event?.sessionID;
+    const mapped = sid ? sessionAgents.get(String(sid)) : undefined;
+    applyCommonChatHeaders(event.headers, sid, mapped || event?.agent);
   };
+}
+
+async function registerV2SessionHooks(
+  ctx: any,
+  sessionAgents: Map<string, string>,
+  registrations: DisposableRegistration[],
+) {
+  if (!ctx?.session?.hook) return;
+  registrations.push(
+    await ctx.session.hook("context", async (event: any) => {
+      recordSessionAgent(sessionAgents, event);
+    }),
+  );
+  registrations.push(await ctx.session.hook("model.request", createModelRequestHook(sessionAgents)));
+}
+
+function createV2Dispose(deps: {
+  registrations: DisposableRegistration[];
+  store: BoardStore;
+  manager: SwarmManager;
+  holdsRpc: boolean;
+  holdsHttp: boolean;
+}) {
+  return () => {
+    disposeRegistrations(deps.registrations);
+    if (deps.holdsRpc) void releaseSharedRpc();
+    if (deps.holdsHttp) void releaseSharedHttpServer();
+    unpublishSharedRuntime(deps.store, deps.manager);
+    closeStoreQuietly(deps.store);
+  };
+}
+
+async function acquireV2SharedRpc(rpc: any): Promise<boolean> {
+  try {
+    return await acquireSharedRpc(rpc);
+  } catch (err) {
+    console.warn("[swarm-board] rpc register failed", String((err as any)?.message ?? err));
+    return false;
+  }
+}
+
+function resolveV2SessionClient(ctx: any, worktree: string): SessionClient {
+  const native = createV2SessionClient(ctx, worktree);
+  if (native) return native;
+  const provided = ctx?.client as SessionClient | undefined;
+  if (provided) return provided;
+  return {
+    session: {
+      async create() {
+        throw new Error("swarm_add requires a session client (available on V1 server runtime)");
+      },
+    },
+  };
+}
+
+async function setupV2(ctx: any) {
+  const registrations: DisposableRegistration[] = [];
+  const sessionAgents = new Map<string, string>();
+  const worktree: string = normalizeWorktreePath(ctx?.worktree ?? ctx?.directory);
+  const config: SwarmBoardConfig = {};
+  const store = new BoardStore(worktree, config.dataDir);
+  const client = resolveV2SessionClient(ctx, worktree);
+  const manager = new SwarmManager(store, client, worktree, config);
+  publishSharedRuntime(store, manager);
+  const boardUrl = await acquireSharedHttpServer(6199, store, manager);
+  const holdsHttp = boardUrl !== null;
+  const holdsRpc = await acquireV2SharedRpc(ctx?.rpc);
+  const handlers = createV2ToolHandlers({ store, manager, worktree, boardUrl });
+  const runTool = createV2RunTool(manager, handlers);
+  await registerV2ToolTransform(ctx, runTool, registrations);
+  await registerV2SessionHooks(ctx, sessionAgents, registrations);
+  return createV2Dispose({ registrations, store, manager, holdsRpc, holdsHttp });
 }
 
 const plugin = {
