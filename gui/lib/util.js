@@ -1,4 +1,4 @@
-const { ROLE_TITLES, ROLE_INITIALS } = require("./constants.js");
+const { ROLE_TITLES, ROLE_INITIALS, C } = require("./constants.js");
 
 function alphaHex(a) {
   const clamped = Math.max(0, Math.min(1, a));
@@ -117,4 +117,13 @@ function starPoints(cx, cy, rOuter, rInner) {
 }
 
 
-module.exports = { alphaHex, roleTitle, roleInitials, fmtTime, stopsOf, blobAlpha, hexAlpha2, fadeColor, applyFadeToShapes, lerpKeys, mixHex, canvasEllipse, starPoints };
+function toneFor(value) {
+  const v = String(value || "").toLowerCase();
+  if (v === "working" || v === "assigned" || v === "open") return C.honeyBright;
+  if (v === "waiting" || v === "done" || v === "verdict" || v === "handoff" || v === "complete") return C.ok;
+  if (v === "killed" || v === "blocked" || v === "alert" || v === "failed") return C.err;
+  if (v === "question" || v === "brief" || v === "progress") return C.honey;
+  return C.muted;
+}
+
+module.exports = { toneFor, alphaHex, roleTitle, roleInitials, fmtTime, stopsOf, blobAlpha, hexAlpha2, fadeColor, applyFadeToShapes, lerpKeys, mixHex, canvasEllipse, starPoints };
