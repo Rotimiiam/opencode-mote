@@ -6,53 +6,54 @@ const { logoAnim, titleBarBgShapes, statusPingShapes } = require("./titlebar.js"
 function createRenderSections(deps) {
   const { panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged, triggerWake, Images, ensureLogoImage, ensureWordmarkImage } = deps;
 
-  function buildHubHeader(R) {
-    const hubSub =
-      R.mode === "completed"
-        ? "mission complete // " + R.doneTasks + "/" + R.tasks.length
-        : R.mode === "error"
-          ? R.failedTask || (R.board && String(R.board.status || "").toLowerCase() === "error")
-            ? "halted // task failed"
-            : R.blockedTask
-              ? "paused // task blocked"
-              : "stopped // workers exited"
-          : R.mode === "idle"
-            ? (!R.hasBoard && R.lastRpcDiag ? "idle · " + R.lastRpcDiag : "standby // idle")
-            : "active // " + R.workingCount + " working";
+  function hubSubFor(R) {
+    if (R.mode === "completed") return "mission complete // " + R.doneTasks + "/" + R.tasks.length;
+    if (R.mode === "error") {
+      if (R.failedTask) return "halted // task failed";
+      if (R.board && String(R.board.status || "").toLowerCase() === "error") return "halted // task failed";
+      if (R.blockedTask) return "paused // task blocked";
+      return "stopped // workers exited";
+    }
+    if (R.mode === "idle") return !R.hasBoard && R.lastRpcDiag ? "idle · " + R.lastRpcDiag : "standby // idle";
+    return "active // " + R.workingCount + " working";
+  }
 
+  function selectBubble(R) {
     const rawBubble = R.blobPhysics.bubble && R.now < R.blobPhysics.bubble.until ? R.blobPhysics.bubble : null;
-    const bubbleBlob = rawBubble
-      ? R.panelRoster.find((b) => rawBubble.index == null || b._idx === rawBubble.index) || null
-      : null;
-    const bubble = rawBubble && (rawBubble.index == null || !!bubbleBlob) ? rawBubble : null;
-    const pinnedBubble = bubble
-      ? (() => {
-          const bx = bubbleBlob && Number.isFinite(bubbleBlob.x) ? bubbleBlob.x : R.panelW / 2;
-          const by = bubbleBlob && Number.isFinite(bubbleBlob.y) ? bubbleBlob.y : 165;
-          const left = Math.max(8, Math.min(R.panelW - 190, Math.round(bx - 80)));
-          const top = Math.max(8, Math.min(R.panelH - 44, Math.round(by - 58)));
-          return ui.row(
-            {
-              key: "sb-amo-bubble-pill",
-              pin: { left, top },
-              gap: 5,
-              align: "center",
-              px: 9,
-              py: 4,
-              fill: "#0D0D0F",
-              border: blobAlpha(R.cfg.color, 0.55),
-              radius: 12,
-              role: "presentation",
-            },
-            [
-              ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: R.cfg.color }),
-              ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
-            ],
-          );
-        })()
-      : null;
+    if (!rawBubble) return { bubble: null, bubbleBlob: null };
+    const bubbleBlob = R.panelRoster.find((b) => rawBubble.index == null || b._idx === rawBubble.index) || null;
+    const visible = rawBubble.index == null || !!bubbleBlob;
+    return { bubble: visible ? rawBubble : null, bubbleBlob };
+  }
 
-    const hubHeader = ui.row({ key: "sb-amo-hub-head", w: "full", gap: 5, align: "center", wrap: true }, [
+  function pinnedBubbleFor(R, bubble, bubbleBlob) {
+    if (!bubble) return null;
+    const bx = bubbleBlob && Number.isFinite(bubbleBlob.x) ? bubbleBlob.x : R.panelW / 2;
+    const by = bubbleBlob && Number.isFinite(bubbleBlob.y) ? bubbleBlob.y : 165;
+    const left = Math.max(8, Math.min(R.panelW - 190, Math.round(bx - 80)));
+    const top = Math.max(8, Math.min(R.panelH - 44, Math.round(by - 58)));
+    return ui.row(
+      {
+        key: "sb-amo-bubble-pill",
+        pin: { left, top },
+        gap: 5,
+        align: "center",
+        px: 9,
+        py: 4,
+        fill: "#0D0D0F",
+        border: blobAlpha(R.cfg.color, 0.55),
+        radius: 12,
+        role: "presentation",
+      },
+      [
+        ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: R.cfg.color }),
+        ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
+      ],
+    );
+  }
+
+  function hubHeaderRow(R, hubSub) {
+    return ui.row({ key: "sb-amo-hub-head", w: "full", gap: 5, align: "center", wrap: true }, [
       ui.text(R.cfg.hubTitle, { key: "sb-amo-hub-eyebrow", size: 10, weight: 650, color: AMO.dim, grow: 1 }),
       smallDarkBtn("sb-amo-pause", R.paused ? "Resume" : "Pause", () => {
         R.paused = !R.paused;
@@ -66,7 +67,9 @@ function createRenderSections(deps) {
       }, { fill: AMO.btn, gradient: undefined, border: blobAlpha(R.cfg.color, 0.35) }),
       ui.text(hubSub, { key: "sb-amo-hub-count", size: 10, weight: 650, color: R.cfg.color, tabular: true }),
     ]);
+  }
 
+  function hubDashedWell(R) {
     const hubWellW = Math.max(180, R.panelW - 36);
     const hubWellH = 94;
     const hubInnerW = Math.min(188, hubWellW - 44);
@@ -98,7 +101,16 @@ function createRenderSections(deps) {
         },
       ],
     });
-    return { hubHeader, hubDashed, hubWellW, hubWellH, hubInnerW, hubInnerH, pinnedBubble, hubSub };
+    return { hubDashed, hubWellW, hubWellH, hubInnerW, hubInnerH };
+  }
+
+  function buildHubHeader(R) {
+    const hubSub = hubSubFor(R);
+    const sel = selectBubble(R);
+    const pinnedBubble = pinnedBubbleFor(R, sel.bubble, sel.bubbleBlob);
+    const hubHeader = hubHeaderRow(R, hubSub);
+    const well = hubDashedWell(R);
+    return { hubHeader, hubDashed: well.hubDashed, hubWellW: well.hubWellW, hubWellH: well.hubWellH, hubInnerW: well.hubInnerW, hubInnerH: well.hubInnerH, pinnedBubble, hubSub };
   }
 
   function buildHubCenter(R, hub) {
@@ -155,32 +167,37 @@ function createRenderSections(deps) {
     return workHub;
   }
 
-  function buildObjective(R) {
-    const objectiveLabel =
-      R.mode === "error"
-        ? R.failedTask
-          ? "OBJECTIVE // FAILED"
-          : "OBJECTIVE // BLOCKED"
-        : "OBJECTIVE";
-    const objectiveText =
-      R.mode === "idle"
-        ? "No active objective. Swarm is hibernating and awaiting next directive."
-        : R.mode === "error" && R.failedTask
-          ? "Failed: Task #" + R.failedTask.seq + (R.failedTask.label ? " — " + String(R.failedTask.label).slice(0, 48) : "")
-          : R.mode === "error" && R.blockedTask
-            ? "Blocked: Task #" + R.blockedTask.seq + (R.blockedTask.label ? " — " + String(R.blockedTask.label).slice(0, 48) : "")
-            : (R.board && R.board.objective) || "No active objective yet.";
-    const objectiveBadge =
-      R.mode === "completed"
-        ? ui.row({ key: "sb-amo-obj-badge", gap: 4, align: "center", px: 5, py: 1, fill: "#072116", border: "#34D39955", radius: 4 }, [
-            ui.text("CHECK COMPLETE", { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.mint }),
-          ])
-        : R.mode === "error" && R.failedTask
-          ? ui.text("ERR_TASK_" + R.failedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
-          : R.mode === "error" && R.blockedTask
-            ? ui.text("BLK_TASK_" + R.blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.amber })
-            : null;
+  function objectiveLabelFor(R) {
+    if (R.mode !== "error") return "OBJECTIVE";
+    return R.failedTask ? "OBJECTIVE // FAILED" : "OBJECTIVE // BLOCKED";
+  }
 
+  function taskRefText(task) {
+    return task && task.label ? " — " + String(task.label).slice(0, 48) : "";
+  }
+
+  function objectiveTextFor(R) {
+    if (R.mode === "idle") return "No active objective. Swarm is hibernating and awaiting next directive.";
+    if (R.mode === "error" && R.failedTask) return "Failed: Task #" + R.failedTask.seq + taskRefText(R.failedTask);
+    if (R.mode === "error" && R.blockedTask) return "Blocked: Task #" + R.blockedTask.seq + taskRefText(R.blockedTask);
+    return (R.board && R.board.objective) || "No active objective yet.";
+  }
+
+  function objectiveBadgeFor(R) {
+    if (R.mode === "completed") {
+      return ui.row({ key: "sb-amo-obj-badge", gap: 4, align: "center", px: 5, py: 1, fill: "#072116", border: "#34D39955", radius: 4 }, [
+        ui.text("CHECK COMPLETE", { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.mint }),
+      ]);
+    }
+    if (R.mode === "error" && R.failedTask) return ui.text("ERR_TASK_" + R.failedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red });
+    if (R.mode === "error" && R.blockedTask) return ui.text("BLK_TASK_" + R.blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.amber });
+    return null;
+  }
+
+  function buildObjective(R) {
+    const objectiveLabel = objectiveLabelFor(R);
+    const objectiveText = objectiveTextFor(R);
+    const objectiveBadge = objectiveBadgeFor(R);
     const objY0 = R.y + 6;
     const objH = objectiveText.length > 64 ? 76 : 62;
     const objY1 = objY0 + objH;
@@ -205,8 +222,6 @@ function createRenderSections(deps) {
         pad: 8,
       },
     );
-
-    // Members (compact chips; expand for detail).
     R.y = objY1;
     return objective;
   }
@@ -278,115 +293,142 @@ function createRenderSections(deps) {
     return membersCard;
   }
 
+  function taskTone(st) {
+    if (["blocked", "failed", "error"].includes(st)) return AMO.red;
+    if (st === "done") return AMO.mint;
+    if (st === "assigned") return AMO.amber;
+    return AMO.violet;
+  }
+
+  function taskStatusOf(t) {
+    return String(t.status || "").toLowerCase();
+  }
+
+  function buildTaskRow(t) {
+    const st = taskStatusOf(t);
+    const isBlocked = taskTone(st) === AMO.red;
+    const tone = taskTone(st);
+    return ui.row(
+      {
+        key: "sb-amo-task-" + t.seq,
+        w: "full",
+        gap: 6,
+        align: "center",
+        pad: 4,
+        px: 7,
+        fill: "#0F0F10",
+        radius: 5,
+        border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line,
+      },
+      [
+        ui.box({ key: "sb-amo-task-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
+        ui.text(String(t.label || "").slice(0, 48), { key: "sb-amo-task-label-" + t.seq, size: 11, weight: st === "done" ? 500 : 600, color: st === "pending" ? AMO.dim : "#FFFFFF", grow: 1, wrap: true }),
+        ui.text(st.toUpperCase(), { key: "sb-amo-task-status-" + t.seq, size: 8, weight: 700, color: tone }),
+      ],
+    );
+  }
+
+  function buildTaskChip(t) {
+    const tone = taskTone(taskStatusOf(t));
+    return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, fill: "#0F0F10", border: blobAlpha(tone, 0.35), radius: 4 }, [
+      ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
+      ui.text(String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
+    ]);
+  }
+
+  function buildTasksBody(R, taskRows, compactTaskChips) {
+    if (R.tasksExpanded) {
+      return [ui.col({ key: "sb-amo-tasks-list", w: "full", gap: 4 }, taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])];
+    }
+    return [ui.box({ key: "sb-amo-tasks-box", w: "full", pad: 6, fill: AMO.card2, border: "#18181A", radius: 6 }, [
+      ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
+    ])];
+  }
+
+  function buildTasksHeader(R, progressPct) {
+    const head = ui.row({ key: "sb-amo-tasks-head", w: "full", gap: 6, align: "center" }, [
+      ui.text("TASKS", { key: "sb-amo-tasks-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
+      ui.text(R.doneTasks + " of " + R.tasks.length + " done", { key: "sb-amo-tasks-meta", size: 11, weight: 600, color: R.mode === "error" ? AMO.red : AMO.mint, tabular: true }),
+      smallDarkBtn("sb-amo-tasks-toggle", R.tasksExpanded ? "▴" : (typeof ui.icon === "function" ? ui.icon("chevron-down", { key: "sb-amo-task-chev", size: 10, color: AMO.dim }) : "▾"), () => {
+        R.tasksExpanded = !R.tasksExpanded;
+        notifyPanelChanged();
+      }, { px: 5, py: 2, fill: AMO.btn, gradient: undefined }),
+    ]);
+    if (!R.tasksExpanded) return [head];
+    const track = ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, fill: AMO.card2, border: AMO.line }, [
+      ui.box({ key: "sb-amo-task-fill", w: progressPct + "%", h: 4, radius: 2, fill: R.mode === "error" ? AMO.red : R.mode === "completed" ? AMO.mint : AMO.emerald }),
+    ]);
+    return [head, track];
+  }
+
   function buildTasks(R) {
     const progressPct = R.tasks.length ? Math.round((R.doneTasks / R.tasks.length) * 100) : 0;
-    const taskRows = R.tasks.slice(0, 10).map((t) => {
-      const st = String(t.status || "").toLowerCase();
-      const isBlocked = ["blocked", "failed", "error"].includes(st);
-      const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
-      return ui.row(
-        {
-          key: "sb-amo-task-" + t.seq,
-          w: "full",
-          gap: 6,
-          align: "center",
-          pad: 4,
-          px: 7,
-          fill: "#0F0F10",
-          radius: 5,
-          border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line,
-        },
-        [
-          ui.box({ key: "sb-amo-task-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
-          ui.text(String(t.label || "").slice(0, 48), { key: "sb-amo-task-label-" + t.seq, size: 11, weight: st === "done" ? 500 : 600, color: st === "pending" ? AMO.dim : "#FFFFFF", grow: 1, wrap: true }),
-          ui.text(st.toUpperCase(), { key: "sb-amo-task-status-" + t.seq, size: 8, weight: 700, color: tone }),
-        ],
-      );
-    });
-
-    const compactTaskChips = R.tasks.slice(0, 5).map((t) => {
-      const st = String(t.status || "").toLowerCase();
-      const isBlocked = ["blocked", "failed", "error"].includes(st);
-      const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
-      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, fill: "#0F0F10", border: blobAlpha(tone, 0.35), radius: 4 }, [
-        ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
-        ui.text(String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
-      ]);
-    });
-
-    const tasksBody = R.tasksExpanded
-      ? [...(taskRows.length ? taskRows : [ui.text("No R.tasks yet.", { key: "sb-amo-R.tasks-empty", size: 10, color: AMO.muted })])]
-      : [ui.box({ key: "sb-amo-R.tasks-box", w: "full", pad: 6, fill: AMO.card2, border: "#18181A", radius: 6 }, [
-          ui.row({ key: "sb-amo-R.tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No R.tasks yet.", { key: "sb-amo-R.tasks-empty", size: 10, color: AMO.muted })]),
-        ])];
-
+    const taskRows = R.tasks.slice(0, 10).map(buildTaskRow);
+    const compactTaskChips = R.tasks.slice(0, 5).map(buildTaskChip);
+    const tasksBody = buildTasksBody(R, taskRows, compactTaskChips);
     const taskY0 = R.y + 6;
     const taskH = R.tasksExpanded ? Math.min(240, 50 + Math.max(1, R.tasks.slice(0, 10).length) * 28) : 76;
     const taskY1 = taskY0 + taskH;
     const taskGlow = panelGlow({ key: "tasks", y0: taskY0, y1: taskY1, roster: R.panelRoster, mode: R.mode });
+    const fillColor = R.mode === "error" ? AMO.red : R.mode === "completed" ? AMO.mint : AMO.emerald;
+    void fillColor;
     const tasksCard = amoCard(
-      "sb-amo-R.tasks",
-      [
-        ui.row({ key: "sb-amo-R.tasks-head", w: "full", gap: 6, align: "center" }, [
-          ui.text("TASKS", { key: "sb-amo-R.tasks-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
-          ui.text(R.doneTasks + " of " + R.tasks.length + " done", { key: "sb-amo-R.tasks-meta", size: 11, weight: 600, color: R.mode === "error" ? AMO.red : AMO.mint, tabular: true }),
-          smallDarkBtn("sb-amo-R.tasks-toggle", R.tasksExpanded ? "▴" : (typeof ui.icon === "function" ? ui.icon("chevron-down", { key: "sb-amo-task-chev", size: 10, color: AMO.dim }) : "▾"), () => {
-            R.tasksExpanded = !R.tasksExpanded;
-            notifyPanelChanged();
-          }, { px: 5, py: 2, fill: AMO.btn, gradient: undefined }),
-        ]),
-        ...(R.tasksExpanded
-          ? [ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, fill: AMO.card2, border: AMO.line }, [
-              ui.box({ key: "sb-amo-task-fill", w: progressPct + "%", h: 4, radius: 2, fill: R.mode === "error" ? AMO.red : R.mode === "completed" ? AMO.mint : AMO.emerald }),
-            ])]
-          : []),
-        ...tasksBody,
-      ],
+      "sb-amo-tasks",
+      [...buildTasksHeader(R, progressPct), ...tasksBody],
       { border: R.mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, glow: taskGlow, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, bends: taskGlow.bends, gap: 5, pad: 8 },
     );
     R.y = taskY1;
     return tasksCard;
   }
 
-  function buildPosts(R) {
-    // Recent R.posts (last 3).
-    const recent = R.posts.slice(-3).reverse();
+  function postTone(kind) {
+    if (kind === "done" || kind === "verdict") return AMO.mint;
+    if (kind === "alert") return AMO.red;
+    return AMO.amber;
+  }
+
+  function buildPostRow(p) {
+    const kind = String(p.kind || "").toLowerCase();
+    const tone = postTone(kind);
+    const stamp = fmtTime(p.createdAt);
+    return ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", py: 5, px: 7 }, [
+      ui.box({ key: "sb-amo-post-seq-badge-" + p.boardSeq, px: 5, py: 1, fill: blobAlpha(tone, 0.14), border: blobAlpha(tone, 0.35), radius: 3 }, [
+        ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
+      ]),
+      ui.col({ key: "sb-amo-post-col-" + p.boardSeq, gap: 1, grow: 1, minW: 0 }, [
+        ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
+        ui.text("@" + p.authorName + " · " + kind + (stamp ? " · " + stamp : ""), { key: "sb-amo-post-meta-" + p.boardSeq, size: 9, color: AMO.muted, wrap: true }),
+      ]),
+    ]);
+  }
+
+  function buildPostRows(recent) {
     const postRows = [];
     recent.forEach((p, idx) => {
-      const kind = String(p.kind || "").toLowerCase();
-      const tone = kind === "done" || kind === "verdict" ? AMO.mint : kind === "alert" ? AMO.red : AMO.amber;
-      const stamp = fmtTime(p.createdAt);
-      if (idx > 0) {
-        postRows.push(ui.box({ key: "sb-amo-post-div-" + p.boardSeq, w: "full", h: 1, fill: "#18181A" }));
-      }
-      postRows.push(
-        ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", py: 5, px: 7 }, [
-          ui.box({ key: "sb-amo-post-seq-badge-" + p.boardSeq, px: 5, py: 1, fill: blobAlpha(tone, 0.14), border: blobAlpha(tone, 0.35), radius: 3 }, [
-            ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
-          ]),
-          ui.col({ key: "sb-amo-post-col-" + p.boardSeq, gap: 1, grow: 1, minW: 0 }, [
-            ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
-            ui.text("@" + p.authorName + " · " + kind + (stamp ? " · " + stamp : ""), { key: "sb-amo-post-meta-" + p.boardSeq, size: 9, color: AMO.muted, wrap: true }),
-          ]),
-        ]),
-      );
+      if (idx > 0) postRows.push(ui.box({ key: "sb-amo-post-div-" + p.boardSeq, w: "full", h: 1, fill: "#18181A" }));
+      postRows.push(buildPostRow(p));
     });
+    return postRows;
+  }
 
+  function buildPosts(R) {
+    const recent = R.posts.slice(-3).reverse();
+    const postRows = buildPostRows(recent);
     const postY0 = R.y + 6;
     const postH = recent.length ? Math.min(240, 50 + recent.length * 56) : 78;
     const postY1 = postY0 + postH;
     const postGlow = panelGlow({ key: "posts", y0: postY0, y1: postY1, roster: R.panelRoster, mode: R.mode });
     const postsCard = amoCard(
-      "sb-amo-R.posts",
+      "sb-amo-posts",
       [
-        ui.row({ key: "sb-amo-R.posts-head", w: "full", gap: 6, align: "center" }, [
-          ui.text("RECENT POSTS", { key: "sb-amo-R.posts-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
-          R.mode === "error" ? ui.text("error log", { key: "sb-amo-R.posts-meta", size: 9, color: AMO.red }) : null,
+        ui.row({ key: "sb-amo-posts-head", w: "full", gap: 6, align: "center" }, [
+          ui.text("RECENT POSTS", { key: "sb-amo-posts-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
+          R.mode === "error" ? ui.text("error log", { key: "sb-amo-posts-meta", size: 9, color: AMO.red }) : null,
         ]),
         postRows.length
-          ? ui.col({ key: "sb-amo-R.posts-well", w: "full", fill: AMO.card2, border: "#18181A", radius: 6, gap: 0 }, postRows)
-          : ui.box({ key: "sb-amo-R.posts-empty-box", w: "full", pad: 10, fill: AMO.card2, border: "#18181A", align: "center", radius: 6 }, [
-              ui.text("Feed quiet — no recent activity.", { key: "sb-amo-R.posts-empty", size: 11, color: AMO.muted }),
+          ? ui.col({ key: "sb-amo-posts-well", w: "full", fill: AMO.card2, border: "#18181A", radius: 6, gap: 0 }, postRows)
+          : ui.box({ key: "sb-amo-posts-empty-box", w: "full", pad: 10, fill: AMO.card2, border: "#18181A", align: "center", radius: 6 }, [
+              ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
             ]),
       ],
       { border: R.mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, glow: postGlow, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, bends: postGlow.bends, gap: 5, pad: 8 },
@@ -445,36 +487,57 @@ function createRenderSections(deps) {
     return hitTargets;
   }
 
+  function finiteOr(value, fallback) {
+    return Number.isFinite(value) ? value : fallback;
+  }
+
+  function isBadgeOffPanel(b, R) {
+    const x = finiteOr(b.x, 0);
+    const y = finiteOr(b.y, 0);
+    if (x < -16) return true;
+    if (x > R.panelW + 16) return true;
+    if (y < -16) return true;
+    if (y > R.panelH + 16) return true;
+    return false;
+  }
+
+  function badgeScaleFor(b, globalIdx) {
+    const base = globalIdx === 6 ? 0.92 : 0.98;
+    return base * finiteOr(b.depthScale, 1);
+  }
+
+  function buildBlobBadge(R, b, i) {
+    if (b.fade < 1) return null;
+    if (isBadgeOffPanel(b, R)) return null;
+    const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
+    const x = finiteOr(b.x, 0);
+    const y = finiteOr(b.y, 0);
+    const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+    const scale = badgeScaleFor(b, globalIdx);
+    return ui.box(
+      {
+        key: "sb-blob-badge-" + globalIdx,
+        px: 4,
+        py: 1,
+        pin: { left: Math.round(x - 10), top: Math.round(y + 20 * scale) },
+        fill: "#0A0A0B",
+        border: blobAlpha(st.base, 0.45),
+        radius: 3,
+        role: "presentation",
+      },
+      [
+        ui.text(roleInitials(b.role), {
+          key: "sb-blob-badge-text-" + globalIdx,
+          size: 8,
+          weight: 750,
+          color: st.hi,
+        }),
+      ],
+    );
+  }
+
   function buildBlobBadges(R) {
-      const blobBadges = R.panelRoster.filter((b) => !(b.fade < 1)).map((b, i) => {
-        const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
-        const x = Number.isFinite(b.x) ? b.x : 0;
-        const y = Number.isFinite(b.y) ? b.y : 0;
-        if (x < -16 || x > R.panelW + 16 || y < -16 || y > R.panelH + 16) return null;
-        const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-        const scale = (globalIdx === 6 ? 0.92 : 0.98) * (Number.isFinite(b.depthScale) ? b.depthScale : 1);
-        return ui.box(
-          {
-            key: "sb-blob-badge-" + globalIdx,
-            px: 4,
-            py: 1,
-            pin: { left: Math.round(x - 10), top: Math.round(y + 20 * scale) },
-            fill: "#0A0A0B",
-            border: blobAlpha(st.base, 0.45),
-            radius: 3,
-            role: "presentation",
-          },
-          [
-            ui.text(roleInitials(b.role), {
-              key: "sb-blob-badge-text-" + globalIdx,
-              size: 8,
-              weight: 750,
-              color: st.hi,
-            }),
-          ],
-        );
-      }).filter(Boolean);
-    return blobBadges;
+    return R.panelRoster.map((b, i) => buildBlobBadge(R, b, i)).filter(Boolean);
   }
 
   function buildChrome(R, parts_) {
@@ -523,23 +586,29 @@ function createRenderSections(deps) {
     );
   }
 
+  function touchImageState(image) {
+    if (!image) return;
+    if (!Images) return;
+    if (typeof Images.State !== "function") return;
+    try { Images.State(image); } catch { /* ignore */ }
+  }
+
+  function titleNodeFor(wordmarkImage) {
+    if (wordmarkImage) return ui.image({ key: "sb-amo-title-img", image: wordmarkImage, w: 57, h: 16, fit: "contain" });
+    return ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF" });
+  }
+
+  function logoNodeFor(logoImage) {
+    if (logoImage) return ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover" });
+    return ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover" });
+  }
+
   function buildLogoNodes(R) {
     const logoImage = ensureLogoImage();
-    if (logoImage && Images && typeof Images.State === "function") {
-      try { Images.State(logoImage); } catch { /* ignore */ }
-    }
+    touchImageState(logoImage);
     const wordmarkImage = ensureWordmarkImage();
-    if (wordmarkImage && Images && typeof Images.State === "function") {
-      try { Images.State(wordmarkImage); } catch { /* ignore */ }
-    }
-    const titleNode = wordmarkImage
-      ? ui.image({ key: "sb-amo-title-img", image: wordmarkImage, w: 57, h: 16, fit: "contain" })
-      : ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF" });
-    const logoNode = logoImage
-      ? ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover" })
-      : ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover" });
-    const logoA = logoAnim(R.mode, R.tSec);
-    return { logoNode, titleNode, logoA };
+    touchImageState(wordmarkImage);
+    return { logoNode: logoNodeFor(logoImage), titleNode: titleNodeFor(wordmarkImage), logoA: logoAnim(R.mode, R.tSec) };
   }
 
   function buildStatusPill(R, pillColor, pillBorder, pillFill) {
