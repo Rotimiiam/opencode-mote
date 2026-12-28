@@ -1531,16 +1531,19 @@ module.exports = plugin.defineWindow((ctx) => {
   };
 
   let paused = false;
-  const BLOB_VIEW_W = 450;
-  const BLOB_VIEW_H = 230;
+  let membersExpanded = false;
+  let tasksExpanded = false;
+
+  const OVERLAY_W = 480;
+  const OVERLAY_H = 820;
   const BLOB_POS = [
-    [66, 52],
-    [384, 46],
-    [58, 174],
-    [392, 168],
-    [142, 28],
-    [308, 28],
-    [225, 198],
+    [62, 150],
+    [418, 145],
+    [58, 365],
+    [424, 372],
+    [120, 590],
+    [360, 606],
+    [242, 742],
   ];
 
   // Idle crew mirrors the real oh-my-opencode-slim subagent roles.
@@ -1626,6 +1629,26 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   };
 
+  const BLOB_QUOTES = {
+    orchestrator: ["Spec locked!", "Plan ready~", "Routing crew!"],
+    fixer: ["Shipping PR!", "Tests green~", "Patching now"],
+    explorer: ["Found it!", "Mapping files~", "Looking deeper"],
+    reviewer: ["LGTM!", "Diff checked", "One more pass"],
+    planner: ["On schedule~", "Next up!", "Queue sorted"],
+    designer: ["Pixels ready!", "Polish done~", "Layout tuned"],
+    oracle: ["Edge cases found", "Forecast clear", "Signal locked"],
+    worker: ["On it!", "Working~", "Progress!"],
+  };
+
+  let blobPhysics = {
+    key: "",
+    last: 0,
+    entities: [],
+    roles: [],
+    pointer: { x: -9999, y: -9999, at: 0, inside: false },
+    bubble: null,
+  };
+
   function blobAlpha(hex, a) {
     const c = String(hex || "").replace("#", "");
     const base = c.length >= 6 ? c.slice(0, 6) : "FFFFFF";
@@ -1676,8 +1699,10 @@ module.exports = plugin.defineWindow((ctx) => {
             name: String(m.name || "worker" + (i + 1)),
             role: String(m.role || "worker"),
             rawState: String(m.state || "waiting"),
+            modelId: String(m.modelId || ""),
+            activity: String(m.activity || ""),
           }))
-        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state }));
+        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "" }));
     return base.slice(0, 7).map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
   }
 
@@ -1686,13 +1711,9 @@ module.exports = plugin.defineWindow((ctx) => {
     roster.forEach((b) => {
       if (counts[b.state] !== undefined) counts[b.state] += 1;
     });
-    if (mode === "working") {
-      return (counts.working || 0) + " working · " + (counts.waiting || 0) + " waiting";
-    }
+    if (mode === "working") return (counts.working || 0) + " working · " + (counts.waiting || 0) + " waiting";
     if (mode === "completed") return roster.length + " done · celebrating";
-    if (mode === "error") {
-      return (counts.error || 0) + " error · " + (counts.idle || 0) + " idle";
-    }
+    if (mode === "error") return (counts.error || 0) + " error · " + (counts.idle || 0) + " idle";
     return (counts.hibernating || 0) + " hibernating · " + (counts.idle || 0) + " idle";
   }
 
@@ -1727,25 +1748,170 @@ module.exports = plugin.defineWindow((ctx) => {
     });
   }
 
-  function pushBlobShape(shapes, blob, idx, sec, animate) {
+  function pickQuote(role) {
+    const list = BLOB_QUOTES[String(role || "").toLowerCase()] || BLOB_QUOTES.worker;
+    return list[Math.floor(Math.random() * list.length)] || "Hi!";
+  }
+
+  function triggerWake(index) {
+    const e = blobPhysics.entities[index];
+    if (!e) return;
+    const now = Date.now();
+    const role = blobPhysics.roles[index] || "worker";
+    e.vx += (e.x < OVERLAY_W / 2 ? 1 : -1) * (70 + Math.random() * 50);
+    e.vy -= 150 + Math.random() * 80;
+    e.bounce = 1;
+    e.awakeUntil = now + 2600;
+    blobPhysics.bubble = { role, text: pickQuote(role), until: now + 2000 };
+  }
+
+  function triggerAllBlobs() {
+    const now = Date.now();
+    blobPhysics.entities.forEach((e) => {
+      e.vx += (Math.random() - 0.5) * 240;
+      e.vy -= 150 + Math.random() * 90;
+      e.bounce = 1;
+      e.awakeUntil = now + 3000;
+    });
+    blobPhysics.bubble = { role: "orchestrator", text: "Crew awake!", until: now + 2000 };
+  }
+
+  function syncAndStepBlobs(roster, now) {
+    const key = roster.map((b) => b.name + ":" + b.role).join("|");
+    if (blobPhysics.key !== key) {
+      blobPhysics.key = key;
+      blobPhysics.last = 0;
+      blobPhysics.bubble = null;
+      blobPhysics.roles = roster.map((b) => b.role);
+      blobPhysics.entities = roster.map((b, i) => {
+        const pos = BLOB_POS[i % BLOB_POS.length];
+        return {
+          name: b.name,
+          x: pos[0],
+          y: pos[1],
+          vx: i % 2 === 0 ? 18 : -18,
+          vy: i % 3 === 0 ? -12 : 12,
+          bounce: 0,
+          awakeUntil: 0,
+        };
+      });
+    }
+    // Keep role/name list current even if key matches.
+    blobPhysics.roles = roster.map((b) => b.role);
+    if (blobPhysics.bubble && now > blobPhysics.bubble.until) blobPhysics.bubble = null;
+
+    const animate = !reducedMotion && !paused;
+    if (blobPhysics.last === 0) blobPhysics.last = now;
+    let dt = (now - blobPhysics.last) / 1000;
+    blobPhysics.last = now;
+    if (!animate) dt = 0;
+    if (!isFinite(dt) || dt < 0) dt = 0;
+    if (dt > 0.08) dt = 0.08;
+
+    const pointerActive =
+      blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1800;
+
+    blobPhysics.entities.forEach((e, i) => {
+      if (dt > 0) {
+        const home = BLOB_POS[i % BLOB_POS.length];
+        const t = now / 1000;
+        const tx = home[0] + Math.sin(t * 0.55 + i * 1.7) * 28;
+        const ty = home[1] + Math.cos(t * 0.48 + i * 1.3) * 24;
+        e.vx += (tx - e.x) * 1.15 * dt;
+        e.vy += (ty - e.y) * 1.15 * dt;
+        if (pointerActive) {
+          const dx = e.x - blobPhysics.pointer.x;
+          const dy = e.y - blobPhysics.pointer.y;
+          const dist = Math.hypot(dx, dy);
+          if (dist > 1 && dist < 100) {
+            const push = (100 - dist) / 100;
+            e.vx += (dx / dist) * push * 950 * dt;
+            e.vy += (dy / dist) * push * 950 * dt;
+          }
+        }
+        const damp = 1 - Math.min(0.85, dt * 1.4);
+        e.vx *= damp;
+        e.vy *= damp;
+        e.x += e.vx * dt;
+        e.y += e.vy * dt;
+        const minX = 34;
+        const maxX = OVERLAY_W - 34;
+        const minY = 56;
+        const maxY = OVERLAY_H - 40;
+        if (e.x < minX) {
+          e.x = minX;
+          e.vx = Math.abs(e.vx) * 0.8;
+        }
+        if (e.x > maxX) {
+          e.x = maxX;
+          e.vx = -Math.abs(e.vx) * 0.8;
+        }
+        if (e.y < minY) {
+          e.y = minY;
+          e.vy = Math.abs(e.vy) * 0.8;
+        }
+        if (e.y > maxY) {
+          e.y = maxY;
+          e.vy = -Math.abs(e.vy) * 0.8;
+        }
+        e.bounce *= 0.94;
+      }
+      const b = roster[i];
+      if (b) {
+        b.x = e.x;
+        b.y = e.y;
+        b.awake = now < e.awakeUntil;
+      }
+    });
+  }
+
+  function handleBlobPointerMove(ev) {
+    if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
+    blobPhysics.pointer.x = ev.nx * OVERLAY_W;
+    blobPhysics.pointer.y = ev.ny * OVERLAY_H;
+    blobPhysics.pointer.at = Date.now();
+    blobPhysics.pointer.inside = ev.inside !== false;
+  }
+
+  function handleBlobPointerDown(ev) {
+    if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
+    const px = ev.nx * OVERLAY_W;
+    const py = ev.ny * OVERLAY_H;
+    let best = -1;
+    let bestDist = 62;
+    blobPhysics.entities.forEach((e, i) => {
+      const d = Math.hypot(e.x - px, e.y - py);
+      if (d < bestDist) {
+        bestDist = d;
+        best = i;
+      }
+    });
+    if (best >= 0) {
+      triggerWake(best);
+      notifyPanelChanged();
+    }
+  }
+
+  function pushBlobShape(shapes, blob, idx, sec, animate, now) {
     const st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
-    const pos = BLOB_POS[idx % BLOB_POS.length];
-    const scale = idx === 6 ? 0.84 : 0.94;
+    const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : BLOB_POS[idx % BLOB_POS.length];
+    const scale = idx === 6 ? 0.9 : 0.96;
+    const awake = !!blob.awake;
 
     let dx = 0;
     let dy = 0;
     let stretch = 0;
     if (animate) {
-      if (blob.state === "working" || blob.state === "done") {
-        dx = Math.sin(sec * 2.1 + idx * 1.1) * 2;
+      if (blob.state === "working" || blob.state === "done" || awake) {
+        dx = Math.sin(sec * 2.1 + idx * 1.1) * 2.5;
         dy = Math.sin(sec * 3.2 + idx * 1.4) * 7;
         stretch = Math.sin(sec * 6.4 + idx) * 0.12;
       } else if (blob.state === "waiting") {
-        dx = Math.sin(sec * 1.6 + idx) * 1.6;
+        dx = Math.sin(sec * 1.6 + idx) * 1.8;
         dy = Math.sin(sec * 2.3 + idx) * 5;
         stretch = Math.sin(sec * 4.6 + idx) * 0.06;
       } else if (blob.state === "hibernating" || blob.state === "idle") {
-        dx = Math.sin(sec * 1.4 + idx) * 1.4;
+        dx = Math.sin(sec * 1.4 + idx) * 1.5;
         dy = Math.sin(sec * 1.9 + idx) * 4;
         stretch = Math.sin(sec * 1.9 + idx) * 0.06;
       } else if (blob.state === "error") {
@@ -1754,16 +1920,14 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    const cx = pos[0] + dx;
-    const cy = pos[1] + dy;
+    const cx = base[0] + dx;
+    const cy = base[1] + dy;
     const sx = scale * (1 - stretch * 0.4);
     const sy = scale * (1 + stretch);
 
-    // Shadow under the slime.
     shapes.push({ kind: "polygon", points: canvasEllipse(cx, cy + 24 * scale, 18 * scale, 4.4 * scale, 12), fill: "#000000AA" });
 
-    // Working aura pulse + rotating gear.
-    if (blob.state === "working") {
+    if (blob.state === "working" || awake) {
       const pulse = animate ? 0.5 + 0.5 * Math.sin(sec * 4 + idx) : 0.5;
       shapes.push({
         kind: "circle",
@@ -1776,7 +1940,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const gy = cy - 23 * scale;
       shapes.push({ kind: "circle", center: [gx, gy], radius: 4.6 * scale, stroke: st.hi, strokeWidth: 1.4 });
       for (let k = 0; k < 6; k++) {
-        const a = (Math.PI * 2 * k) / 6 + (animate ? sec * 2.2 : 0);
+        const a = (Math.PI * 2 * k) / 6 + (animate ? sec * 2.4 : 0);
         shapes.push({
           kind: "line",
           from: [gx + Math.cos(a) * 5.6 * scale, gy + Math.sin(a) * 5.6 * scale],
@@ -1788,18 +1952,16 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    // Completed sparkles.
-    if (blob.state === "done") {
+    if (blob.state === "done" || awake) {
       for (let k = 0; k < 3; k++) {
-        const a = (animate ? sec * 1.4 : 0) + k * 2.1 + idx;
-        const fx = cx + Math.cos(a) * 30 * scale;
-        const fy = cy + Math.sin(a) * 24 * scale;
+        const a = (animate ? sec * 1.6 : 0) + k * 2.1 + idx;
+        const fx = cx + Math.cos(a) * 31 * scale;
+        const fy = cy + Math.sin(a) * 25 * scale;
         const r = 3 + 1.4 * Math.sin(sec * 4 + k);
-        shapes.push({ kind: "polygon", points: starPoints(fx, fy, r + 1.5, r * 0.45), fill: "#FDE68A" });
+        shapes.push({ kind: "polygon", points: starPoints(fx, fy, r + 1.6, r * 0.45), fill: "#FDE68A" });
       }
     }
 
-    // Error panic marks + sweat.
     if (blob.state === "error") {
       shapes.push({ kind: "circle", center: [cx + 22 * scale, cy - 18 * scale], radius: 3.2 * scale, fill: "#93C5FD" });
       shapes.push({
@@ -1811,7 +1973,6 @@ module.exports = plugin.defineWindow((ctx) => {
       });
     }
 
-    // Sleepy Zs.
     if (blob.state === "hibernating" || blob.state === "idle") {
       for (let k = 0; k < 4; k++) {
         const phase = animate ? ((sec * 16 + k * 8 + idx * 4) % 32) / 32 : k / 4;
@@ -1821,7 +1982,6 @@ module.exports = plugin.defineWindow((ctx) => {
       }
     }
 
-    // Body mapping from the 64x64 slime coordinates.
     const p = (lx, ly) => [
       Number((cx + (lx - 32) * sx).toFixed(1)),
       Number((cy + (ly - 33) * sy).toFixed(1)),
@@ -1856,7 +2016,6 @@ module.exports = plugin.defineWindow((ctx) => {
       join: "round",
     });
 
-    // Highlight arc + glint.
     shapes.push({
       kind: "path",
       d: "M " + D(19, 22) + " C " + D(22, 15) + " " + D(28, 13) + " " + D(34, 14),
@@ -1864,16 +2023,13 @@ module.exports = plugin.defineWindow((ctx) => {
       strokeWidth: 2.4 * sx,
       cap: "round",
     });
-    const glint = p(17, 28);
-    shapes.push({ kind: "circle", center: glint, radius: 1.8 * sx, fill: "#FFFFFFD9" });
+    shapes.push({ kind: "circle", center: p(17, 28), radius: 1.8 * sx, fill: "#FFFFFFD9" });
 
-    // Cheeks.
     const c1 = p(17, 35);
     const c2 = p(47, 35);
     shapes.push({ kind: "polygon", points: canvasEllipse(c1[0], c1[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
     shapes.push({ kind: "polygon", points: canvasEllipse(c2[0], c2[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
 
-    // Eyes.
     const eyeL = p(24, 29);
     const eyeR = p(40, 29);
     if (st.eyes === "closed") {
@@ -1887,13 +2043,10 @@ module.exports = plugin.defineWindow((ctx) => {
     } else {
       shapes.push({ kind: "circle", center: eyeL, radius: 4.2 * sx, fill: "#090D16" });
       shapes.push({ kind: "circle", center: eyeR, radius: 4.2 * sx, fill: "#090D16" });
-      const g1 = p(22.6, 27.4);
-      const g2 = p(38.6, 27.4);
-      shapes.push({ kind: "circle", center: g1, radius: 1.6 * sx, fill: "#FFFFFF" });
-      shapes.push({ kind: "circle", center: g2, radius: 1.6 * sx, fill: "#FFFFFF" });
+      shapes.push({ kind: "circle", center: p(22.6, 27.4), radius: 1.6 * sx, fill: "#FFFFFF" });
+      shapes.push({ kind: "circle", center: p(38.6, 27.4), radius: 1.6 * sx, fill: "#FFFFFF" });
     }
 
-    // Mouth.
     if (st.eyes === "closed") {
       shapes.push({ kind: "circle", center: p(32, 35), radius: 2.0 * sx, fill: "#090D16" });
     } else if (blob.state === "done") {
@@ -1917,79 +2070,77 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function buildBlobCanvasShapes(roster, mode, now) {
+  function buildOverlayShapes(roster, mode, now) {
     const animate = !reducedMotion && !paused;
     const sec = animate ? now / 1000 : 0;
     const shapes = [];
     const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
 
-    // Soft atmospheric glow behind the hub.
-    shapes.push({
-      kind: "circle",
-      center: [225, 115],
-      radius: 160,
-      gradient: {
-        kind: "radial",
-        center: [225, 115],
-        radius: 160,
-        stops: [
-          { offset: 0, color: blobAlpha(cfg.color, 0.12) },
-          { offset: 1, color: blobAlpha(cfg.color, 0) },
-        ],
-      },
-    });
-
-    // Dotted work hub frame.
-    shapes.push({
-      kind: "rect",
-      rect: [138, 76, 174, 78],
-      radius: 16,
-      stroke: blobAlpha(cfg.color, 0.3),
-      strokeWidth: 1,
-      dash: [5, 5],
-      dashOffset: animate ? -((sec * 8) % 10) : 0,
-    });
-
-    // Drifting pollen motes keep the canvas alive in every state.
-    for (let i = 0; i < 12; i++) {
-      const bx = 20 + ((i * 97) % (BLOB_VIEW_W - 40));
-      const drift = animate ? (sec * (7 + (i % 4) * 2.2)) % 200 : (i * 23) % 120;
-      const by = 200 - ((i * 37 + drift) % 200);
-      const px = bx + (animate ? Math.sin(sec * 0.9 + i * 1.7) * 14 : 0);
-      const a = animate ? 0.25 + 0.35 * (0.5 + 0.5 * Math.sin(sec * 2.4 + i * 2.1)) : 0.3;
-      shapes.push({ kind: "circle", center: [Number(px.toFixed(1)), Number(by.toFixed(1))], radius: i % 3 === 0 ? 2.0 : 1.3, fill: blobAlpha(cfg.color, a) });
+    // Drifting pollen motes across the whole panel.
+    for (let i = 0; i < 16; i++) {
+      const bx = 20 + ((i * 97) % (OVERLAY_W - 40));
+      const drift = animate ? (sec * (7 + (i % 4) * 2.2)) % 300 : (i * 23) % 180;
+      const by = OVERLAY_H - 20 - ((i * 53 + drift) % (OVERLAY_H - 80));
+      const px = bx + (animate ? Math.sin(sec * 0.9 + i * 1.7) * 16 : 0);
+      const a = animate ? 0.22 + 0.32 * (0.5 + 0.5 * Math.sin(sec * 2.4 + i * 2.1)) : 0.28;
+      shapes.push({ kind: "circle", center: [Number(px.toFixed(1)), Number(pyFix(by).toFixed(1))], radius: i % 3 === 0 ? 2.0 : 1.3, fill: blobAlpha(cfg.color, a) });
     }
 
-    roster.forEach((blob, idx) => pushBlobShape(shapes, blob, idx, sec, animate));
+    // Cursor aura (when the pointer is over the panel).
+    const pointerActive =
+      blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1500;
+    if (pointerActive) {
+      shapes.push({
+        kind: "circle",
+        center: [blobPhysics.pointer.x, blobPhysics.pointer.y],
+        radius: 70,
+        gradient: {
+          kind: "radial",
+          center: [blobPhysics.pointer.x, blobPhysics.pointer.y],
+          radius: 70,
+          stops: [
+            { offset: 0, color: blobAlpha(cfg.color, 0.16) },
+            { offset: 1, color: blobAlpha(cfg.color, 0) },
+          ],
+        },
+      });
+    }
+
+    roster.forEach((blob, idx) => pushBlobShape(shapes, blob, idx, sec, animate, now));
     return shapes;
+  }
+
+  function pyFix(v) {
+    return Number.isFinite(v) ? v : 0;
   }
 
   function amoStatTile(key, label, value, accent, highlight) {
     return ui.col(
       {
         key,
-        gap: 2,
-        pad: 10,
+        gap: 1,
+        pad: 7,
+        px: 9,
         fill: AMO.card,
         border: highlight ? blobAlpha(highlight, 0.55) : AMO.line,
-        radius: 10,
+        radius: 9,
         grow: 1,
         minW: 0,
       },
       [
-        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 650, color: highlight || AMO.muted }),
-        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || AMO.text, tabular: true }),
+        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 8, weight: 650, color: highlight || AMO.muted }),
+        ui.text(String(value), { key: key + "-value", size: 18, weight: 750, color: accent || AMO.text, tabular: true }),
       ],
     );
   }
 
   function amoCard(key, children, extra) {
-    return ui.col({ key, gap: 8, pad: 10, fill: AMO.card, border: AMO.line, radius: 12, ...(extra || {}) }, children);
+    return ui.col({ key, gap: 6, pad: 8, fill: AMO.card, border: AMO.line, radius: 11, ...(extra || {}) }, children);
   }
 
   function amoSectionHead(key, title, meta, metaColor) {
     return ui.row({ key, w: "full", gap: 6, align: "center" }, [
-      ui.text(title, { key: key + "-title", size: 13, weight: 700, color: AMO.text, grow: 1 }),
+      ui.text(title, { key: key + "-title", size: 12, weight: 700, color: AMO.text, grow: 1 }),
       meta ? ui.text(meta, { key: key + "-meta", size: 10, weight: 600, color: metaColor || AMO.muted, tabular: true }) : null,
     ]);
   }
@@ -2016,6 +2167,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const mode = blobModeFromSnapshot(snap);
     const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
     const roster = buildBlobRoster(snap, mode);
+    syncAndStepBlobs(roster, now);
+
     const posts = snap && Array.isArray(snap.posts) ? snap.posts : [];
     const tasks = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
     const claims = snap && Array.isArray(snap.claims) ? snap.claims : [];
@@ -2023,24 +2176,20 @@ module.exports = plugin.defineWindow((ctx) => {
     const doneTasks = tasks.filter((t) => String(t && t.status).toLowerCase() === "done").length;
     const blockedTask = tasks.find((t) => ["blocked", "failed", "error"].includes(String(t && t.status).toLowerCase())) || null;
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
-
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
-    const shapes = buildBlobCanvasShapes(roster, mode, now);
 
-    // Header.
     const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center" }, [
       ui.text("⬢", { key: "sb-amo-logo", size: 18, weight: 700, color: cfg.color }),
       ui.text("Swarm Board", { key: "sb-amo-title", size: 16, weight: 750, color: AMO.text, grow: 1 }),
       ui.row(
-        { key: "sb-amo-status-pill", gap: 5, align: "center", px: 8, py: 4, fill: cfg.pillBg, border: cfg.pillBorder, radius: 14 },
+        { key: "sb-amo-status-pill", gap: 5, align: "center", px: 8, py: 3, fill: cfg.pillBg, border: cfg.pillBorder, radius: 14 },
         [
           ui.box({ key: "sb-amo-status-dot", w: 6, h: 6, radius: 3, fill: cfg.color }),
-          ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 650, color: cfg.soft }),
+          ui.text(cfg.status, { key: "sb-amo-status-text", size: 10, weight: 650, color: cfg.soft }),
         ],
       ),
     ]);
 
-    // Stat strip.
     const memberCount = hasBoard ? members.length : roster.length;
     const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, [
       amoStatTile("sb-amo-stat-members", "Members", memberCount),
@@ -2049,7 +2198,6 @@ module.exports = plugin.defineWindow((ctx) => {
       amoStatTile("sb-amo-stat-claims", "Claims", claims.length),
     ]);
 
-    // Work hub with blobs canvas.
     const hubSub =
       mode === "completed"
         ? "mission complete // " + doneTasks + "/" + tasks.length
@@ -2059,26 +2207,18 @@ module.exports = plugin.defineWindow((ctx) => {
             ? "standby // idle"
             : "active // " + workingCount + " working";
 
-    const hubCanvas = ui.canvas({
-      key: "sb-amo-canvas",
-      w: "full",
-      h: BLOB_VIEW_H,
-      viewBox: [BLOB_VIEW_W, BLOB_VIEW_H],
-      shapes,
-      role: "img",
-      label: "Swarm blobs: " + roster.map((b) => roleTitle(b.role) + " " + b.state).join(", "),
-    }, [
-      ui.col({ key: "sb-amo-hub-copy", w: "full", h: "full", align: "center", justify: "center", gap: 2 }, [
-        ui.row({ key: "sb-amo-hub-title-row", gap: 5, align: "center" }, [
-          ui.box({ key: "sb-amo-hub-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
-          ui.text("WORK HUB", { key: "sb-amo-hub-title", size: 11, weight: 750, color: cfg.soft }),
-        ]),
-        ui.text(hubSub, { key: "sb-amo-hub-sub", size: 10, color: AMO.muted }),
-      ]),
-    ]);
+    const bubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
+    const bubbleRow = bubble
+      ? ui.row({ key: "sb-amo-bubble", w: "full", justify: "center" }, [
+          ui.row({ key: "sb-amo-bubble-pill", gap: 4, align: "center", px: 8, py: 3, fill: "#0F0F0F", border: "#333333", radius: 12 }, [
+            ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
+            ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
+          ]),
+        ])
+      : null;
 
     const hubHeader = ui.row({ key: "sb-amo-hub-head", w: "full", gap: 6, align: "center", wrap: true }, [
-      ui.text(cfg.hubTitle, { key: "sb-amo-hub-eyebrow", size: 10, weight: 700, color: cfg.soft, grow: 1 }),
+      ui.text(cfg.hubTitle, { key: "sb-amo-hub-eyebrow", size: 9, weight: 700, color: cfg.soft, grow: 1 }),
       ui.button({
         key: "sb-amo-pause",
         text: paused ? "Resume" : "Pause",
@@ -2086,6 +2226,7 @@ module.exports = plugin.defineWindow((ctx) => {
         variant: "ghost",
         onPress: () => {
           paused = !paused;
+          blobPhysics.last = 0;
           notifyPanelChanged();
         },
       }),
@@ -2095,10 +2236,20 @@ module.exports = plugin.defineWindow((ctx) => {
         size: "small",
         variant: "ghost",
         onPress: () => {
-          poll();
+          if (mode === "error") poll();
+          triggerAllBlobs();
+          notifyPanelChanged();
         },
       }),
-      ui.text(hubSub, { key: "sb-amo-hub-count", size: 10, weight: 600, color: cfg.color, tabular: true }),
+      ui.text(hubSub, { key: "sb-amo-hub-count", size: 9, weight: 600, color: cfg.color, tabular: true }),
+    ]);
+
+    const hubCenter = ui.col({ key: "sb-amo-hub-center", w: "full", h: 72, align: "center", justify: "center", gap: 2 }, [
+      ui.row({ key: "sb-amo-hub-title-row", gap: 5, align: "center" }, [
+        ui.box({ key: "sb-amo-hub-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
+        ui.text("WORK HUB", { key: "sb-amo-hub-title", size: 11, weight: 750, color: cfg.soft }),
+      ]),
+      ui.text(hubSub, { key: "sb-amo-hub-sub", size: 10, color: AMO.muted }),
     ]);
 
     const legend = ui.row(
@@ -2111,15 +2262,14 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
-    const workHub = amoCard("sb-amo-workhub", [hubHeader, hubCanvas, legend], {
+    const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
       border: mode === "error" ? blobAlpha(AMO.red, 0.45) : AMO.line,
       gap: 4,
       pad: 8,
     });
 
-    // Objective.
     const objectiveLabel =
-      mode === "error" ? "OBJECTIVE // BLOCKED" : mode === "completed" ? "OBJECTIVE" : "OBJECTIVE";
+      mode === "error" ? "OBJECTIVE // BLOCKED" : "OBJECTIVE";
     const objectiveText =
       mode === "idle"
         ? "No active objective. Swarm is hibernating and awaiting next directive."
@@ -2139,43 +2289,76 @@ module.exports = plugin.defineWindow((ctx) => {
       "sb-amo-objective",
       [
         ui.row({ key: "sb-amo-obj-head", w: "full", gap: 6, align: "center" }, [
-          ui.text(objectiveLabel, { key: "sb-amo-obj-label", size: 10, weight: 700, color: mode === "error" ? AMO.red : mode === "completed" ? AMO.violetSoft : AMO.dim, grow: 1 }),
+          ui.text(objectiveLabel, { key: "sb-amo-obj-label", size: 9, weight: 700, color: mode === "error" ? AMO.red : mode === "completed" ? AMO.violetSoft : AMO.dim, grow: 1 }),
           objectiveBadge,
         ]),
-        ui.text(objectiveText, { key: "sb-amo-obj-text", size: 12, weight: 500, color: mode === "idle" ? AMO.muted : AMO.text, wrap: true }),
+        ui.text(objectiveText, { key: "sb-amo-obj-text", size: 11, weight: 500, color: mode === "idle" ? AMO.muted : AMO.text, wrap: true }),
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : mode === "completed" ? blobAlpha(AMO.violet, 0.55) : AMO.line },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : mode === "completed" ? blobAlpha(AMO.violet, 0.55) : AMO.line, gap: 3 },
     );
 
-    // Members.
-    const memberChips = roster.map((b) => {
+    // Members (compact chips; expand for detail).
+    const compactChips = roster.map((b) => {
       const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
       return ui.row(
-        { key: "sb-amo-member-" + b.name, gap: 6, align: "center", pad: 6, fill: AMO.card2, border: AMO.line2, radius: 9, w: 138 },
+        { key: "sb-amo-member-" + b.name, gap: 5, align: "center", pad: 4, px: 6, fill: AMO.card2, border: AMO.line2, radius: 8, w: 106 },
         [
           ui.box(
-            { key: "sb-amo-member-avatar-" + b.name, w: 24, h: 24, radius: 7, fill: st.base, align: "center", justify: "center" },
-            [ui.text(roleInitials(b.role), { key: "sb-amo-member-initials-" + b.name, size: 9, weight: 800, color: "#090D16" })],
+            { key: "sb-amo-member-avatar-" + b.name, w: 20, h: 20, radius: 6, fill: st.base, align: "center", justify: "center" },
+            [ui.text(roleInitials(b.role), { key: "sb-amo-member-initials-" + b.name, size: 8, weight: 800, color: "#090D16" })],
           ),
-          ui.col({ key: "sb-amo-member-info-" + b.name, gap: 1, grow: 1, minW: 0 }, [
-            ui.text(roleTitle(b.role), { key: "sb-amo-member-role-" + b.name, size: 11, weight: 650, color: AMO.text, truncate: true }),
-            ui.row({ key: "sb-amo-member-state-row-" + b.name, gap: 4, align: "center" }, [
-              ui.box({ key: "sb-amo-member-dot-" + b.name, w: 5, h: 5, radius: 3, fill: st.base }),
-              ui.text(String(b.state).toUpperCase(), { key: "sb-amo-member-state-" + b.name, size: 8, weight: 650, color: st.base }),
-            ]),
-          ]),
+          ui.text(roleTitle(b.role), { key: "sb-amo-member-role-" + b.name, size: 10, weight: 650, color: AMO.text, grow: 1, truncate: true }),
+          ui.box({ key: "sb-amo-member-dot-" + b.name, w: 5, h: 5, radius: 3, fill: st.base }),
         ],
       );
     });
 
+    const memberDetail = membersExpanded
+      ? roster.map((b) => {
+          const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+          return ui.row({ key: "sb-amo-member-detail-" + b.name, w: "full", gap: 6, align: "center", pad: 5, px: 7, fill: AMO.card2, border: AMO.line2, radius: 8 }, [
+            ui.box({ key: "sb-amo-md-avatar-" + b.name, w: 22, h: 22, radius: 6, fill: st.base, align: "center", justify: "center" }, [
+              ui.text(roleInitials(b.role), { key: "sb-amo-md-initials-" + b.name, size: 8, weight: 800, color: "#090D16" }),
+            ]),
+            ui.col({ key: "sb-amo-md-info-" + b.name, gap: 0, grow: 1, minW: 0 }, [
+              ui.row({ key: "sb-amo-md-top-" + b.name, gap: 5, align: "center" }, [
+                ui.text(roleTitle(b.role), { key: "sb-amo-md-role-" + b.name, size: 11, weight: 650, color: AMO.text, grow: 1 }),
+                ui.text(String(b.state).toUpperCase(), { key: "sb-amo-md-state-" + b.name, size: 8, weight: 700, color: st.base }),
+              ]),
+              ui.text("@" + b.name + (b.modelId ? " · " + b.modelId : "") + (b.activity ? " · " + b.activity : ""), {
+                key: "sb-amo-md-meta-" + b.name,
+                size: 9,
+                color: AMO.muted,
+                wrap: true,
+              }),
+            ]),
+          ]);
+        })
+      : [];
+
+    const membersBody = membersExpanded ? memberDetail : [ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips)];
+
     const membersCard = amoCard("sb-amo-members", [
-      amoSectionHead("sb-amo-members-head", "Members", blobCounts(roster, mode), cfg.color),
-      ui.row({ key: "sb-amo-member-grid", w: "full", gap: 6, wrap: true }, memberChips),
+      ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
+        ui.text("Members", { key: "sb-amo-members-title", size: 12, weight: 700, color: AMO.text, grow: 1 }),
+        ui.text(blobCounts(roster, mode), { key: "sb-amo-members-meta", size: 9, weight: 600, color: cfg.color }),
+        ui.button({
+          key: "sb-amo-members-toggle",
+          text: membersExpanded ? "Less" : "More",
+          size: "small",
+          variant: "ghost",
+          onPress: () => {
+            membersExpanded = !membersExpanded;
+            notifyPanelChanged();
+          },
+        }),
+      ]),
+      ...membersBody,
     ]);
 
-    // Tasks.
+    // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
-    const taskRows = tasks.slice(0, 8).map((t) => {
+    const taskRows = tasks.slice(0, 10).map((t) => {
       const st = String(t.status || "").toLowerCase();
       const isBlocked = ["blocked", "failed", "error"].includes(st);
       const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
@@ -2185,46 +2368,73 @@ module.exports = plugin.defineWindow((ctx) => {
           w: "full",
           gap: 6,
           align: "center",
-          pad: 6,
-          px: 8,
+          pad: 5,
+          px: 7,
           fill: isBlocked ? "#1F0B0B" : AMO.card2,
           border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line2,
-          radius: 8,
+          radius: 7,
         },
         [
-          ui.text("#" + t.seq, { key: "sb-amo-task-seq-" + t.seq, size: 10, weight: 700, color: tone, tabular: true }),
-          ui.text(String(t.label || "").slice(0, 42), { key: "sb-amo-task-label-" + t.seq, size: 11, color: AMO.text, grow: 1, wrap: true }),
+          ui.text("#" + t.seq, { key: "sb-amo-task-seq-" + t.seq, size: 9, weight: 700, color: tone, tabular: true }),
+          ui.text(String(t.label || "").slice(0, 44), { key: "sb-amo-task-label-" + t.seq, size: 10, color: AMO.text, grow: 1, wrap: true }),
           ui.text(st.toUpperCase(), { key: "sb-amo-task-status-" + t.seq, size: 8, weight: 700, color: tone }),
         ],
       );
     });
 
+    const compactTaskChips = tasks.slice(0, 4).map((t) => {
+      const st = String(t.status || "").toLowerCase();
+      const isBlocked = ["blocked", "failed", "error"].includes(st);
+      const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
+      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 4, align: "center", px: 6, py: 3, fill: isBlocked ? "#1F0B0B" : AMO.card2, border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line2, radius: 8 }, [
+        ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 5, h: 5, radius: 3, fill: tone }),
+        ui.text("#" + t.seq + " " + String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 9, color: AMO.text }),
+      ]);
+    });
+
+    const tasksBody = tasksExpanded
+      ? [...(taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])]
+      : [ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])];
+
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
-        amoSectionHead("sb-amo-tasks-head", "Tasks", doneTasks + " of " + tasks.length + " done", mode === "error" ? AMO.red : AMO.mint),
+        ui.row({ key: "sb-amo-tasks-head", w: "full", gap: 6, align: "center" }, [
+          ui.text("Tasks", { key: "sb-amo-tasks-title", size: 12, weight: 700, color: AMO.text, grow: 1 }),
+          ui.text(doneTasks + " of " + tasks.length + " done", { key: "sb-amo-tasks-meta", size: 9, weight: 600, color: mode === "error" ? AMO.red : AMO.mint }),
+          ui.button({
+            key: "sb-amo-tasks-toggle",
+            text: tasksExpanded ? "Less" : "More",
+            size: "small",
+            variant: "ghost",
+            onPress: () => {
+              tasksExpanded = !tasksExpanded;
+              notifyPanelChanged();
+            },
+          }),
+        ]),
         ui.box({ key: "sb-amo-task-track", w: "full", h: 4, radius: 2, fill: AMO.line }, [
           ui.box({ key: "sb-amo-task-fill", w: progressPct + "%", h: 4, radius: 2, fill: mode === "error" ? AMO.red : mode === "completed" ? AMO.mint : AMO.emerald }),
         ]),
-        ...(taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 11, color: AMO.muted })]),
+        ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : AMO.line },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : AMO.line, gap: 5 },
     );
 
-    // Recent posts.
-    const recent = posts.slice(-4).reverse();
+    // Recent posts (last 3).
+    const recent = posts.slice(-3).reverse();
     const postRows = recent.map((p) => {
       const kind = String(p.kind || "").toLowerCase();
       const tone = kind === "done" || kind === "verdict" ? AMO.mint : kind === "alert" ? AMO.red : AMO.amber;
       const stamp = fmtTime(p.createdAt);
-      return ui.col({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 2, pad: 7, fill: AMO.card2, border: AMO.line2, radius: 8 }, [
+      return ui.col({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 1, pad: 5, px: 7, fill: AMO.card2, border: AMO.line2, radius: 8 }, [
         ui.row({ key: "sb-amo-post-head-" + p.boardSeq, w: "full", gap: 5, align: "center" }, [
-          ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 10, weight: 700, color: tone, tabular: true }),
-          ui.text("@" + p.authorName, { key: "sb-amo-post-author-" + p.boardSeq, size: 11, weight: 700, color: AMO.text, grow: 1 }),
+          ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
+          ui.text("@" + p.authorName, { key: "sb-amo-post-author-" + p.boardSeq, size: 10, weight: 700, color: AMO.text, grow: 1 }),
           ui.text(kind.toUpperCase(), { key: "sb-amo-post-kind-" + p.boardSeq, size: 8, weight: 700, color: tone }),
-          stamp ? ui.text(stamp, { key: "sb-amo-post-time-" + p.boardSeq, size: 9, color: AMO.muted, tabular: true }) : null,
+          stamp ? ui.text(stamp, { key: "sb-amo-post-time-" + p.boardSeq, size: 8, color: AMO.muted, tabular: true }) : null,
         ]),
-        ui.text(String(p.body || "").slice(0, 150), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, color: AMO.dim, wrap: true }),
+        ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 10, color: AMO.dim, wrap: true }),
       ]);
     });
 
@@ -2232,14 +2442,11 @@ module.exports = plugin.defineWindow((ctx) => {
       "sb-amo-posts",
       [
         amoSectionHead("sb-amo-posts-head", "Recent posts", mode === "error" ? "error log" : "", mode === "error" ? AMO.red : AMO.muted),
-        ...(postRows.length
-          ? postRows
-          : [ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted })]),
+        ...(postRows.length ? postRows : [ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 10, color: AMO.muted })]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : AMO.line },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : AMO.line, gap: 4 },
     );
 
-    // Footer actions.
     const resetRefresh = () => {
       reloadNonce += 1;
       clearColdStartTimer();
@@ -2247,7 +2454,8 @@ module.exports = plugin.defineWindow((ctx) => {
       poll();
       notifyPanelChanged();
     };
-    const footerActions = ui.row({ key: "sb-amo-actions", w: "full", gap: 6, align: "center", mt: 2 }, [
+
+    const footerActions = ui.row({ key: "sb-amo-actions", w: "full", gap: 6, align: "center" }, [
       ui.button({
         key: "sb-amo-primary-btn",
         text: cfg.primary,
@@ -2266,13 +2474,7 @@ module.exports = plugin.defineWindow((ctx) => {
           }
         },
       }),
-      ui.button({
-        key: "sb-amo-refresh-btn",
-        text: "Refresh",
-        size: "small",
-        variant: "ghost",
-        onPress: resetRefresh,
-      }),
+      ui.button({ key: "sb-amo-refresh-btn", text: "Refresh", size: "small", variant: "ghost", onPress: resetRefresh }),
       ui.button({
         key: "sb-amo-web-btn",
         text: "Web",
@@ -2285,9 +2487,37 @@ module.exports = plugin.defineWindow((ctx) => {
       }),
     ]);
 
-    return ui.col(
-      { key: "sb-amo-root", w: "full", grow: 1, minH: 0, scrollY: true, fill: AMO.bg, pad: 12, gap: 8 },
-      [header, stats, workHub, objective, membersCard, tasksCard, postsCard, footerActions],
+    const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: AMO.bg }, [
+      header,
+      stats,
+      workHub,
+      objective,
+      membersCard,
+      tasksCard,
+      postsCard,
+      footerActions,
+    ]);
+
+    const overlay = ui.canvas({
+      key: "sb-amo-overlay",
+      w: "full",
+      h: "full",
+      pin: { left: 0, top: 0, right: 0, bottom: 0 },
+      viewBox: [OVERLAY_W, OVERLAY_H],
+      shapes: buildOverlayShapes(roster, mode, now),
+      role: "presentation",
+    });
+
+    return ui.box(
+      {
+        key: "sb-amo-root",
+        w: "full",
+        h: "full",
+        fill: AMO.bg,
+        onPointerMove: handleBlobPointerMove,
+        onPointerDown: handleBlobPointerDown,
+      },
+      [content, overlay],
     );
   }
 

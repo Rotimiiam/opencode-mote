@@ -128,13 +128,12 @@ function findRefreshButton(tree) {
   const treeWorking = spec.render({ reducedMotion: false });
   const canvases = walk(treeWorking, (n) => n.kind === "canvas");
   assert.equal(canvases.length, 1, "one blob canvas rendered");
-  assert.deepEqual(canvases[0].props.viewBox, [450, 230], "blob canvas viewBox is [width, height]");
+  assert.deepEqual(canvases[0].props.viewBox, [480, 820], "blob canvas viewBox is [width, height]");
   const shapes = canvases[0].props.shapes;
-  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has glow, hub, and slime blobs");
-  assert.ok(shapes.some((s) => s.kind === "rect" && Array.isArray(s.dash)), "dashed work hub frame rendered");
+  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has glowing motes and slime blobs");
   assert.ok(shapes.some((s) => s.kind === "path" && typeof s.d === "string" && s.d.includes("C")), "slime blob path rendered");
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
-  assert.equal(canvases[0].children.length, 1, "work hub overlay copy is a child of the canvas");
+  assert.equal(walk(treeWorking, (n) => n.kind === "box" && n.props.key === "sb-amo-root").length, 1, "root box present");
   const titles = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Swarm Board");
   assert.equal(titles.length, 1, "single Swarm Board title (no duplicate header)");
   const statuses = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running");
@@ -182,11 +181,24 @@ function findRefreshButton(tree) {
   assert.ok(idleCanvas && idleCanvas.props.shapes.length > 60, "idle crew canvas rendered");
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
-  // 5. Reduced motion freezes dashOffset.
+  // 5. Pointer interaction: moving the pointer then clicking a blob wakes it and shows a speech bubble.
+  const rootBox = walk(treeIdle, (n) => n.kind === "box" && n.props.key === "sb-amo-root")[0];
+  assert.equal(typeof rootBox.props.onPointerMove, "function", "root handles pointer move");
+  assert.equal(typeof rootBox.props.onPointerDown, "function", "root handles pointer down");
+  rootBox.props.onPointerMove({ nx: 62 / 480, ny: 150 / 820, inside: true });
+  rootBox.props.onPointerDown({ nx: 62 / 480, ny: 150 / 820, inside: true });
+  const treeAfterClick = spec.render({ reducedMotion: false });
+  assert.ok(walk(treeAfterClick, (n) => n.kind === "text" && /Crew awake|:/.test(textOf(n))).some((n) => String(n.props.key || "").includes("bubble")), "clicking a blob triggers a speech bubble");
+  const clickShapes = walk(treeAfterClick, (n) => n.kind === "canvas")[0].props.shapes;
+  assert.ok(clickShapes.some((s) => s.kind === "polygon" && s.fill === "#FDE68A"), "woke blob shows sparkle stars");
+
+  // Reduced motion freezes animation (identical shapes across renders).
   const treeReduced = spec.render({ reducedMotion: true });
   const reducedShapes = walk(treeReduced, (n) => n.kind === "canvas")[0].props.shapes;
-  const dashed = reducedShapes.filter((s) => s.kind === "rect" && Array.isArray(s.dash));
-  assert.ok(dashed.every((s) => s.dashOffset === 0), "reduced motion freezes dash animation");
+  await wait(120);
+  const treeReduced2 = spec.render({ reducedMotion: true });
+  const reducedShapes2 = walk(treeReduced2, (n) => n.kind === "canvas")[0].props.shapes;
+  assert.deepEqual(reducedShapes, reducedShapes2, "reduced motion freezes blob animation");
 
   // 6. Web toggle switches to the embedded Colony board view.
   const webBtn = walk(treeReduced, (n) => n.kind === "button" && n.props.key === "sb-amo-web-btn")[0];
