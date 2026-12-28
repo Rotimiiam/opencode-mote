@@ -3,6 +3,11 @@
 
 const plugin = require("@opencode/plugin");
 const ui = require("@opencode/ui");
+const { C, ROLE_TITLES, ROLE_INITIALS, AMO, IDLE_CREW, BLOB_STYLE, MODE_CONFIG, BLOB_QUOTES, BLOB_FADE_MS, STALE_WORKING_MS } = require("./lib/constants.js");
+const { alphaHex, roleTitle, roleInitials, fmtTime, stopsOf, blobAlpha, hexAlpha2, fadeColor, applyFadeToShapes, lerpKeys, mixHex, canvasEllipse, starPoints } = require("./lib/util.js");
+const { logoAnim, titleBarBgShapes, statusPingShapes } = require("./lib/titlebar.js");
+const panelState = { bend: {}, reducedMotion: false, paused: false, panelW: 480 };
+const { miniStatIcon, amoStatTile, amoCard, smallDarkBtn, panelGlow } = require("./lib/panels.js").createPanels(panelState);
 
 const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
@@ -13,8 +18,6 @@ const BOOST_DURATION_MS = 5000;
 const ACTIVE_ANIM_MS = 33;
 const IDLE_ANIM_MS = 50;
 const IDLE_SLEEP_AFTER_MS = 45000;
-const BLOB_FADE_MS = 45000;
-const STALE_WORKING_MS = 20 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
@@ -599,90 +602,6 @@ module.exports = plugin.defineWindow((ctx) => {
 
   // Warm-beehive visual language: cozy beeswax/amber diorama tones (Township/Sims warmth),
   // semantic status/kind shown through text color rather than pill chrome.
-  const C = {
-    honey: "#C99A45",
-    honeyBright: "#E3B564",
-    honeyPale: "#F1CB7E",
-    line: "#D7A14426",
-    card: "#D7A1440D",
-    cardLine: "#D7A1441F",
-    ok: "#A9B98B",
-    err: "#CF7C62",
-    muted: "#8F8070",
-    hiveCanvasBg: "#1D160F",
-    hiveGlowOuter: "#D7A14412",
-    hiveGlowInner: "#E3B5641A",
-    hiveGlowSage: "#8C9E6E12",
-    hiveGlowClay: "#CF7C620F",
-    hiveBg: "#D7A1440A",
-    hiveFill: "#241C13",
-    hiveFillWorking: "#33260F",
-    hiveFillKilled: "#1A1611",
-    hiveStroke: "#C99A45B3",
-    hiveStrokeKilled: "#6B5C49",
-    edgeIdle: "#D7A1441E",
-    edge: "#D7A1448C",
-    edgeBright: "#E3B564",
-    beeBody: "#F1CB7E",
-    beeStripe: "#2B1E12",
-    beeWing: "#FFF6E378",
-  };
-
-  function alphaHex(a) {
-    const clamped = Math.max(0, Math.min(1, a));
-    const n = Math.round(clamped * 255);
-    return (n < 16 ? "0" : "") + n.toString(16);
-  }
-
-  const ROLE_TITLES = {
-    orchestrator: "Orchestrator",
-    coordinator: "Orchestrator",
-    oracle: "Oracle",
-    council: "Council",
-    librarian: "Librarian",
-    explorer: "Explorer",
-    explore: "Explorer",
-    designer: "Designer",
-    fixer: "Fixer",
-    observer: "Observer",
-    reviewer: "Reviewer",
-    verifier: "Reviewer",
-    planner: "Planner",
-    tester: "Tester",
-    worker: "Worker",
-  };
-
-  const ROLE_INITIALS = {
-    orchestrator: "OR",
-    coordinator: "QN",
-    oracle: "OC",
-    council: "CN",
-    librarian: "LB",
-    explorer: "EX",
-    explore: "EX",
-    designer: "DS",
-    fixer: "FX",
-    observer: "OB",
-    reviewer: "RV",
-    verifier: "RV",
-    planner: "PL",
-    tester: "QA",
-    worker: "WK",
-  };
-
-  function roleTitle(role) {
-    const r = String(role || "worker").toLowerCase();
-    if (ROLE_TITLES[r]) return ROLE_TITLES[r];
-    return r ? r.charAt(0).toUpperCase() + r.slice(1) : "Worker";
-  }
-
-  function roleInitials(role) {
-    const r = String(role || "worker").toLowerCase();
-    if (ROLE_INITIALS[r]) return ROLE_INITIALS[r];
-    const t = roleTitle(role).replace(/[^A-Za-z]/g, "");
-    return (t.slice(0, 2) || "WK").toUpperCase();
-  }
-
   function toneFor(value) {
     const v = String(value || "").toLowerCase();
     if (v === "working" || v === "assigned" || v === "open") return C.honeyBright;
@@ -690,17 +609,6 @@ module.exports = plugin.defineWindow((ctx) => {
     if (v === "killed" || v === "blocked" || v === "alert" || v === "failed") return C.err;
     if (v === "question" || v === "brief" || v === "progress") return C.honey;
     return C.muted;
-  }
-
-  function fmtTime(ts) {
-    if (!ts) return "";
-    const d = new Date(ts);
-    if (isNaN(d.getTime())) return "";
-    try {
-      return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-    } catch {
-      return "";
-    }
   }
 
   // ---------------------------------------------------------------- hive graph
@@ -711,10 +619,6 @@ module.exports = plugin.defineWindow((ctx) => {
   const HX_TILT = (-6 * Math.PI) / 180;
   const HX_SQUASH = 0.93;
   const HX_QUEEN_R = 42;
-
-  function stopsOf(pairs) {
-    return pairs.map((p) => ({ offset: p[0], color: p[1] }));
-  }
 
   function tf(x, y) {
     const cx = HIVE_W / 2;
@@ -1622,37 +1526,6 @@ module.exports = plugin.defineWindow((ctx) => {
   // ------------------------------------------------------------ Blobs AMOLED panel (native Rune UI)
   // Stitch design: "Mote — Blobs AMOLED" (working / completed / error / idle).
 
-  const AMO = {
-    bg: "#000000",
-    card: "#0A0A0A",
-    card2: "#040405",
-    btn: "#0F0F10",
-    line: "#1F1F1F",
-    line2: "#2A2A2D",
-    steelA: "#0D0E10",
-    steelB: "#060607",
-    text: "#F3F4F6",
-    dim: "#9CA3AF",
-    muted: "#6B7280",
-    emerald: "#10B981",
-    emeraldSoft: "#A7F3D0",
-    emeraldDark: "#047857",
-    amber: "#F59E0B",
-    amberSoft: "#FDE68A",
-    amberDark: "#92400E",
-    violet: "#8B5CF6",
-    violetSoft: "#DDD6FE",
-    violetDark: "#4C1D95",
-    red: "#EF4444",
-    redSoft: "#FCA5A5",
-    redDark: "#991B1B",
-    pink: "#FB7185",
-    pinkSoft: "#F472B6",
-    mint: "#34D399",
-    blue: "#38BDF8",
-    white: "#FFFFFF",
-  };
-
   let paused = false;
   let membersExpanded = false;
   let tasksExpanded = false;
@@ -1674,100 +1547,6 @@ module.exports = plugin.defineWindow((ctx) => {
     return [f[0] * globalW, f[1] * globalH];
   }
 
-  // Idle crew mirrors the real oh-my-opencode-slim subagent roles.
-  const IDLE_CREW = [
-    { name: "orchestrator", role: "orchestrator", state: "hibernating" },
-    { name: "fixer", role: "fixer", state: "hibernating" },
-    { name: "explorer", role: "explorer", state: "hibernating" },
-    { name: "planner", role: "planner", state: "hibernating" },
-    { name: "reviewer", role: "reviewer", state: "idle" },
-    { name: "designer", role: "designer", state: "idle" },
-  ];
-
-  const BLOB_STYLE = {
-    working: { base: AMO.emerald, hi: AMO.emeraldSoft, dark: AMO.emeraldDark, cheek: AMO.pink, eyes: "open" },
-    waiting: { base: AMO.amber, hi: AMO.amberSoft, dark: AMO.amberDark, cheek: AMO.pink, eyes: "open" },
-    hibernating: { base: AMO.amber, hi: AMO.amberSoft, dark: AMO.amberDark, cheek: AMO.pink, eyes: "closed" },
-    idle: { base: AMO.violet, hi: AMO.violetSoft, dark: AMO.violetDark, cheek: AMO.pinkSoft, eyes: "closed" },
-    done: { base: AMO.mint, hi: AMO.emeraldSoft, dark: AMO.emeraldDark, cheek: AMO.pinkSoft, eyes: "open" },
-    error: { base: AMO.red, hi: AMO.redSoft, dark: AMO.redDark, cheek: AMO.pink, eyes: "cross" },
-    killed: { base: "#6B7280", hi: "#E5E7EB", dark: "#374151", cheek: AMO.pink, eyes: "cross" },
-  };
-
-  const MODE_CONFIG = {
-    working: {
-      status: "running",
-      color: AMO.emerald,
-      soft: AMO.emeraldSoft,
-      pillBg: "#071F16",
-      pillBorder: "#10B98155",
-      hubTitle: "BLOBS.CREW // ACTIVE",
-      action: "Simulate Work",
-      primary: "Refresh",
-      legend: [
-        ["WORKING", AMO.emerald],
-        ["WAITING", AMO.amber],
-        ["IDLE", AMO.violet],
-      ],
-    },
-    completed: {
-      status: "completed",
-      color: AMO.mint,
-      soft: AMO.emeraldSoft,
-      pillBg: "#071F16",
-      pillBorder: "#34D39955",
-      hubTitle: "BLOBS.CREW // COMPLETED",
-      action: "Party Mode",
-      primary: "Refresh",
-      legend: [
-        ["DONE", AMO.mint],
-        ["CELEBRATING", AMO.amber],
-        ["PARTY", AMO.violet],
-      ],
-    },
-    error: {
-      status: "error",
-      color: AMO.red,
-      soft: AMO.redSoft,
-      pillBg: "#220B0B",
-      pillBorder: "#EF444466",
-      hubTitle: "BLOBS.CREW // ERROR",
-      action: "Retry Crew",
-      primary: "Reconnect",
-      legend: [
-        ["ERROR", AMO.red],
-        ["IDLE", AMO.violet],
-        ["ACTIVE", AMO.emerald],
-      ],
-    },
-    idle: {
-      status: "idle",
-      color: AMO.amber,
-      soft: AMO.amberSoft,
-      pillBg: "#22170B",
-      pillBorder: "#F59E0B55",
-      hubTitle: "BLOBS.CREW // HIBERNATING",
-      action: "Wake Crew",
-      primary: "Refresh",
-      legend: [
-        ["HIBERNATING", AMO.amber],
-        ["IDLE", AMO.violet],
-        ["WAKING", AMO.emerald],
-      ],
-    },
-  };
-
-  const BLOB_QUOTES = {
-    orchestrator: ["Spec locked!", "Plan ready~", "Routing crew!"],
-    fixer: ["Shipping PR!", "Tests green~", "Patching now"],
-    explorer: ["Found it!", "Mapping files~", "Looking deeper"],
-    reviewer: ["LGTM!", "Diff checked", "One more pass"],
-    planner: ["On schedule~", "Next up!", "Queue sorted"],
-    designer: ["Pixels ready!", "Polish done~", "Layout tuned"],
-    oracle: ["Edge cases found", "Forecast clear", "Signal locked"],
-    worker: ["On it!", "Working~", "Progress!"],
-  };
-
   let blobPhysics = {
     key: "",
     last: 0,
@@ -1776,177 +1555,8 @@ module.exports = plugin.defineWindow((ctx) => {
     pointer: { x: -9999, y: -9999, at: 0, inside: false },
     bubble: null,
   };
-  function blobAlpha(hex, a) {
-    const c = String(hex || "").replace("#", "");
-    const base = c.length >= 6 ? c.slice(0, 6) : "FFFFFF";
-    const n = Math.max(0, Math.min(1, a));
-    return "#" + base + (n < 1 / 255 ? "00" : Math.round(n * 255).toString(16).padStart(2, "0"));
-  }
-
-  function hexAlpha2(a) {
-    const n = Math.max(0, Math.min(1, a));
-    return n < 1 / 255 ? "00" : Math.round(n * 255).toString(16).padStart(2, "0");
-  }
-
-  function fadeColor(color, k) {
-    if (typeof color !== "string" || color[0] !== "#") return color;
-    const hex = color.slice(1);
-    if (hex.length === 6) return "#" + hex + hexAlpha2(k);
-    if (hex.length === 8) return "#" + hex.slice(0, 6) + hexAlpha2((parseInt(hex.slice(6), 16) / 255) * k);
-    return color;
-  }
-
-  function applyFadeToShapes(shapes, from, k) {
-    for (let i = from; i < shapes.length; i++) {
-      const sh = shapes[i];
-      if (!sh || typeof sh !== "object") continue;
-      if (sh.fill) sh.fill = fadeColor(sh.fill, k);
-      if (sh.stroke) sh.stroke = fadeColor(sh.stroke, k);
-      if (sh.color) sh.color = fadeColor(sh.color, k);
-      if (sh.gradient && Array.isArray(sh.gradient.stops)) {
-        sh.gradient = {
-          ...sh.gradient,
-          stops: sh.gradient.stops.map((st) => ({ ...st, color: fadeColor(st.color, k) })),
-        };
-      }
-    }
-  }
-
-  function isMemberStaleWorking(m, now) {
-    if (!m) return false;
-    const r = String(m.state || "").toLowerCase();
-    if (r !== "working") return false;
-    const ts = Number(m.lastActiveAt || 0);
-    return ts > 0 && now - ts > STALE_WORKING_MS;
-  }
-
-  function blobModeFromSnapshot(snap, now) {
-    if (!snap || !snap.board) return "idle";
-    const t = typeof now === "number" ? now : Date.now();
-    const board = snap.board;
-    const members = Array.isArray(snap.members) ? snap.members : [];
-    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
-    const status = String(board.status || "").toLowerCase();
-    if (status === "error") return "error";
-    const activeWorking = members.some(
-      (m) => String(m && m.state).toLowerCase() === "working" && !isMemberStaleWorking(m, t),
-    );
-    const hardError =
-      members.some((m) => ["error", "failed"].includes(String(m && m.state).toLowerCase())) ||
-      tasks.some((tk) => ["failed", "error"].includes(String(tk && tk.status).toLowerCase()));
-    const softBlocked =
-      members.some((m) => String(m && m.state).toLowerCase() === "killed") ||
-      tasks.some((tk) => String(tk && tk.status).toLowerCase() === "blocked");
-    // Killed/replaced workers and blocked tasks must not flip an actively running board into error.
-    if (activeWorking) return "working";
-    if (hardError || softBlocked) return "error";
-    const done = tasks.filter((tk) => String(tk && tk.status).toLowerCase() === "done").length;
-    if (status === "completed" || (tasks.length > 0 && done === tasks.length)) return "completed";
-    return "idle";
-  }
-
-  function blobStateFor(rawState, mode, index) {
-    const r = String(rawState || "").toLowerCase();
-    if (mode === "completed") return "done";
-    if (mode === "idle") {
-      if (r === "killed" || r === "stopped") return "killed";
-      if (r === "idle" || r === "hibernating") return r;
-      return index % 3 === 2 ? "idle" : "hibernating";
-    }
-    if (mode === "error") {
-      if (r === "killed" || r === "stopped") return "killed";
-      if (["error", "failed", "blocked"].includes(r)) return "error";
-      return "idle";
-    }
-    if (r === "killed" || r === "stopped") return "killed";
-    if (["working", "active", "assigned", "open"].includes(r)) return "working";
-    if (["waiting", "pending", "queued"].includes(r)) return "waiting";
-    if (["error", "failed", "blocked"].includes(r)) return "error";
-    return "waiting";
-  }
-
-  function buildBlobRoster(snap, mode, now) {
-    const t = typeof now === "number" ? now : Date.now();
-    const members = snap && Array.isArray(snap.members) ? snap.members.filter(Boolean) : [];
-    const base =
-      members.length > 0
-        ? members.map((m, i) => {
-            const raw = String(m.state || "waiting").toLowerCase();
-            const retired = raw === "killed" || raw === "stopped";
-            const retiredAge = retired ? Math.max(0, t - Number(m.lastActiveAt || 0)) : 0;
-            const fade = retired ? Math.max(0, 1 - retiredAge / BLOB_FADE_MS) : 1;
-            return {
-              name: String(m.name || "worker" + (i + 1)),
-              role: String(m.role || "worker"),
-              rawState: isMemberStaleWorking(m, t)
-                ? mode === "idle"
-                  ? "idle"
-                  : "waiting"
-                : String(m.state || "waiting"),
-              modelId: String(m.modelId || ""),
-              activity: isMemberStaleWorking(m, t) ? "" : String(m.activity || ""),
-              fade,
-            };
-          })
-        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "", fade: 1 }));
-    return base
-      .filter((b) => b.fade > 0.02)
-      .slice(0, 24)
-      .map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
-  }
-
-  function blobCounts(roster, mode) {
-    const counts = { working: 0, waiting: 0, done: 0, error: 0, killed: 0, idle: 0, hibernating: 0 };
-    roster.forEach((b) => {
-      if (counts[b.state] !== undefined) counts[b.state] += 1;
-    });
-    if (mode === "working") {
-      const parts = [(counts.working || 0) + " working", (counts.waiting || 0) + " waiting"];
-      if (counts.killed) parts.push(counts.killed + " stopped");
-      return parts.join(" · ");
-    }
-    if (mode === "completed") return roster.length + " done · celebrating";
-    if (mode === "error") {
-      const parts = [];
-      if (counts.error) parts.push(counts.error + " error");
-      if (counts.killed) parts.push(counts.killed + " stopped");
-      parts.push((counts.idle || 0) + " idle");
-      return parts.join(" · ");
-    }
-    return (counts.hibernating || 0) + " hibernating · " + (counts.idle || 0) + " idle";
-  }
-
-
-  function canvasEllipse(cx, cy, rx, ry, n) {
-    const pts = [];
-    const count = n || 14;
-    for (let k = 0; k < count; k++) {
-      const a = (Math.PI * 2 * k) / count;
-      pts.push([Number((cx + rx * Math.cos(a)).toFixed(1)), Number((cy + ry * Math.sin(a)).toFixed(1))]);
-    }
-    return pts;
-  }
-
-  function starPoints(cx, cy, rOuter, rInner) {
-    const pts = [];
-    for (let k = 0; k < 8; k++) {
-      const r = k % 2 === 0 ? rOuter : rInner;
-      const a = (Math.PI / 4) * k - Math.PI / 2;
-      pts.push([Number((cx + r * Math.cos(a)).toFixed(1)), Number((cy + r * Math.sin(a)).toFixed(1))]);
-    }
-    return pts;
-  }
-
-  function pushZglyph(shapes, x, y, size, color) {
-    shapes.push({
-      kind: "path",
-      d: "M " + x.toFixed(1) + " " + y.toFixed(1) + " L " + (x + size).toFixed(1) + " " + y.toFixed(1) + " L " + x.toFixed(1) + " " + (y + size).toFixed(1) + " L " + (x + size).toFixed(1) + " " + (y + size).toFixed(1),
-      stroke: color,
-      strokeWidth: Math.max(1.2, size * 0.18),
-      cap: "round",
-      join: "round",
-    });
-  }
+  const blobState = { globalW: 1200, globalH: 800, panelW: 480, panelH: 820, reducedMotion: false, paused: false, getPointer: () => blobPhysics.pointer };
+  const { buildBlobRoster, blobModeFromSnapshot, blobCounts, buildBlobLayers, pushBlobShape } = require("./lib/blobs.js").createBlobs(blobState);
 
   function pickQuote(role) {
     const list = BLOB_QUOTES[String(role || "").toLowerCase()] || BLOB_QUOTES.worker;
@@ -2016,7 +1626,7 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       // Sidebar-local copies are drawn by the Mote panel; global overlay draws the rest.
       if (b.x < sidebarLeft + 18) {
-        pushBlobShape(shapes, b, idx, sec, animate, now);
+        pushBlobShape({ shapes, blob: b, idx, sec, animate, now });
         hitPoints.push({ x: b.x, y: b.y, idx });
       }
     });
@@ -2255,554 +1865,8 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function pushBlobShape(shapes, blob, idx, sec, animate, now) {
-    const fadeK = Number.isFinite(blob.fade) ? blob.fade : 1;
-    const fadeStart = shapes.length;
-    const awake = !!blob.awake;
-    animate = animate && (awake || blob.state === "working" || blob.state === "done" || blob.state === "error");
-    let st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
-    if (awake && st.eyes === "closed") st = { ...st, eyes: "open" };
-    const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : blobHome(idx);
-    const depthScale = Number.isFinite(blob.depthScale) ? blob.depthScale : 1;
-    const sq = Number.isFinite(blob.squeeze) ? blob.squeeze : 0;
-    const scale = (idx === 6 ? 0.92 : 0.98) * depthScale;
-    const bounceOffset = Number.isFinite(blob.bounceOffset) ? blob.bounceOffset : 0;
-
-    let dx = 0;
-    let dy = 0;
-    let stretch = Number.isFinite(blob.elasticWave) ? -blob.elasticWave * 0.28 : 0;
-    if (animate) {
-      if (blob.state === "working" || blob.state === "done" || awake) {
-        dx = Math.sin(sec * 2.1 + idx * 1.1) * 2.0;
-        dy = Math.sin(sec * 3.2 + idx * 1.4) * 3.0;
-      } else if (blob.state === "waiting") {
-        dx = Math.sin(sec * 1.6 + idx) * 1.6;
-        dy = Math.sin(sec * 2.3 + idx) * 2.4;
-      } else if (blob.state === "hibernating" || blob.state === "idle") {
-        dx = Math.sin(sec * 1.4 + idx) * 1.3;
-        dy = Math.sin(sec * 1.9 + idx) * 2.0;
-      } else if (blob.state === "error") {
-        dx = Math.sin(sec * 26 + idx) * 4;
-        dy = Math.sin(sec * 7 + idx) * 2;
-      }
-    }
-
-    const cx = base[0] + dx;
-    const cy = base[1] + dy - bounceOffset;
-    const sx = Math.max(0.35, scale * (1 - sq * 0.52) * (1 - stretch * 0.38));
-    const sy = Math.max(0.45, scale * (1 + sq * 0.78) * (1 + stretch * 0.44));
-
-    shapes.push({ kind: "polygon", points: canvasEllipse(cx, cy + 24 * scale, 18 * scale, 4.4 * scale, 12), fill: "#000000AA" });
-    if (blob.reading) {
-      const bx = cx + 24 * scale;
-      const by = cy - 28 * scale;
-      shapes.push({ kind: "circle", center: [bx - 8 * scale, by + 4 * scale], radius: 3.2 * scale, fill: "#F3F4F6" });
-      shapes.push({ kind: "circle", center: [bx, by], radius: 4.4 * scale, fill: "#F3F4F6" });
-      shapes.push({ kind: "circle", center: [bx + 8 * scale, by + 4 * scale], radius: 3.2 * scale, fill: "#F3F4F6" });
-    }
-
-    if (blob.state === "working" || awake) {
-      const pulse = animate ? 0.5 + 0.5 * Math.sin(sec * 4 + idx) : 0.5;
-      shapes.push({
-        kind: "circle",
-        center: [cx, cy],
-        radius: 34 * scale,
-        gradient: {
-          kind: "radial",
-          center: [cx, cy],
-          radius: 34 * scale,
-          stops: [
-            { offset: 0, color: blobAlpha(st.base, 0.22 + pulse * 0.1) },
-            { offset: 0.6, color: blobAlpha(st.base, 0.08) },
-            { offset: 1, color: blobAlpha(st.base, 0) },
-          ],
-        },
-      });
-      shapes.push({
-        kind: "circle",
-        center: [cx, cy],
-        radius: (28 + pulse * 5) * scale,
-        stroke: blobAlpha(st.base, 0.40 + pulse * 0.22),
-        strokeWidth: 1.3,
-      });
-      shapes.push({
-        kind: "circle",
-        center: [cx, cy],
-        radius: (33 + pulse * 6) * scale,
-        stroke: blobAlpha(st.hi, 0.16 + pulse * 0.12),
-        strokeWidth: 0.9,
-        dash: [4, 4],
-      });
-      const gx = cx + 23 * scale;
-      const gy = cy - 23 * scale;
-      shapes.push({ kind: "circle", center: [gx, gy], radius: 4.6 * scale, stroke: st.hi, strokeWidth: 1.4 });
-      for (let k = 0; k < 6; k++) {
-        const a = (Math.PI * 2 * k) / 6 + (animate ? sec * 2.4 : 0);
-        shapes.push({
-          kind: "line",
-          from: [gx + Math.cos(a) * 5.6 * scale, gy + Math.sin(a) * 5.6 * scale],
-          to: [gx + Math.cos(a) * 9.4 * scale, gy + Math.sin(a) * 9.4 * scale],
-          color: st.hi,
-          width: 1.5,
-          cap: "round",
-        });
-      }
-    }
-
-    if (blob.state === "done" || awake) {
-      for (let k = 0; k < 3; k++) {
-        const a = (animate ? sec * 1.6 : 0) + k * 2.1 + idx;
-        const fx = cx + Math.cos(a) * 31 * scale;
-        const fy = cy + Math.sin(a) * 25 * scale;
-        const r = 3 + 1.4 * Math.sin(sec * 4 + k);
-        shapes.push({ kind: "polygon", points: starPoints(fx, fy, r + 1.6, r * 0.45), fill: "#FDE68A" });
-      }
-    }
-
-    if (blob.state === "error") {
-      const dxDrop = cx + 22 * scale;
-      const dyDrop = cy - 22 * scale;
-      const rDrop = 4.2 * scale;
-      shapes.push({
-        kind: "path",
-        d: "M " + dxDrop.toFixed(1) + " " + (dyDrop - rDrop * 1.6).toFixed(1) +
-          " C " + (dxDrop + rDrop * 1.1).toFixed(1) + " " + (dyDrop - rDrop * 0.2).toFixed(1) +
-          ", " + (dxDrop + rDrop * 1.1).toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
-          ", " + dxDrop.toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
-          " C " + (dxDrop - rDrop * 1.1).toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
-          ", " + (dxDrop - rDrop * 1.1).toFixed(1) + " " + (dyDrop - rDrop * 0.2).toFixed(1) +
-          ", " + dxDrop.toFixed(1) + " " + (dyDrop - rDrop * 1.6).toFixed(1) + " Z",
-        fill: "#60A5FA",
-        stroke: "#BFDBFE",
-        strokeWidth: 0.7,
-      });
-      shapes.push({
-        kind: "circle",
-        center: [Number((dxDrop - 1.2 * scale).toFixed(1)), Number((dyDrop + 0.3 * scale).toFixed(1))],
-        radius: 1.0 * scale,
-        fill: "#FFFFFFCC",
-      });
-    }
-
-    if (blob.state === "hibernating" || blob.state === "idle") {
-      for (let k = 0; k < 2; k++) {
-        const phase = animate ? ((sec * 16 + k * 8 + idx * 4) % 32) / 32 : k / 4;
-        const zx = cx + (18 + phase * 16) * scale;
-        const zy = cy - (20 + phase * 30) * scale;
-        pushZglyph(shapes, zx, zy, (9.5 - phase * 3.2) * scale, blobAlpha(st.hi, 0.9 - phase * 0.6));
-      }
-    }
-
-    const p = (lx, ly) => [
-      Number((cx + (lx - 32) * sx).toFixed(1)),
-      Number((cy + (ly - 33) * sy).toFixed(1)),
-    ];
-    const D = (lx, ly) => {
-      const q = p(lx, ly);
-      return q[0] + " " + q[1];
-    };
-
-    const bodyD =
-      "M " + D(12, 40) +
-      " C " + D(10, 21) + " " + D(19, 10) + " " + D(32, 10) +
-      " C " + D(45, 10) + " " + D(54, 21) + " " + D(52, 40) +
-      " C " + D(51, 51) + " " + D(43, 55) + " " + D(32, 55) +
-      " C " + D(21, 55) + " " + D(13, 51) + " " + D(12, 40) + " Z";
-
-    // Plump Stitch-style glossy gel body with 3-stop vertical gradient.
-    shapes.push({
-      kind: "path",
-      d: bodyD,
-      gradient: {
-        kind: "linear",
-        from: [cx, cy - 23 * sy],
-        to: [cx, cy + 22 * sy],
-        stops: [
-          { offset: 0, color: st.hi },
-          { offset: 0.28, color: st.base },
-          { offset: 1, color: st.dark },
-        ],
-      },
-      stroke: blobAlpha(st.hi, 0.65),
-      strokeWidth: 1.15,
-      join: "round",
-    });
-    shapes.push({
-      kind: "path",
-      d: "M " + D(17, 45) + " C " + D(21, 51.5) + " " + D(28, 54) + " " + D(36, 53.5),
-      stroke: blobAlpha(st.hi, 0.32),
-      strokeWidth: 1.8 * sx,
-      cap: "round",
-    });
-
-    // Crisp glossy upper-left specular highlight + catchlight dot.
-    shapes.push({
-      kind: "path",
-      d: "M " + D(18.5, 23) + " C " + D(21, 15.5) + " " + D(27, 13.5) + " " + D(33.5, 14.5),
-      stroke: "#FFFFFFCC",
-      strokeWidth: 2.6 * sx,
-      cap: "round",
-    });
-    shapes.push({ kind: "circle", center: p(17.5, 28.5), radius: 1.7 * sx, fill: "#FFFFFFE6" });
-
-    const c1 = p(17, 35);
-    const c2 = p(47, 35);
-    shapes.push({ kind: "polygon", points: canvasEllipse(c1[0], c1[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
-    shapes.push({ kind: "polygon", points: canvasEllipse(c2[0], c2[1], 3.4 * sx, 2.1 * sy, 10), fill: blobAlpha(st.cheek, 0.9) });
-
-    const eyeL = p(24, 29);
-    const eyeR = p(40, 29);
-    if (st.eyes === "closed") {
-      shapes.push({ kind: "path", d: "M " + D(19.5, 29.5) + " Q " + D(24, 34) + " " + D(28.5, 29.5), stroke: "#090D16", strokeWidth: 2.4 * sx, cap: "round" });
-      shapes.push({ kind: "path", d: "M " + D(35.5, 29.5) + " Q " + D(40, 34) + " " + D(44.5, 29.5), stroke: "#090D16", strokeWidth: 2.4 * sx, cap: "round" });
-    } else if (st.eyes === "cross") {
-      shapes.push({ kind: "line", from: p(21, 26), to: p(27, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
-      shapes.push({ kind: "line", from: p(27, 26), to: p(21, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
-      shapes.push({ kind: "line", from: p(37, 26), to: p(43, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
-      shapes.push({ kind: "line", from: p(43, 26), to: p(37, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
-    } else {
-      shapes.push({ kind: "circle", center: eyeL, radius: 4.2 * sx, fill: "#090D16" });
-      shapes.push({ kind: "circle", center: eyeR, radius: 4.2 * sx, fill: "#090D16" });
-      shapes.push({ kind: "circle", center: p(22.6, 27.4), radius: 1.6 * sx, fill: "#FFFFFF" });
-      shapes.push({ kind: "circle", center: p(38.6, 27.4), radius: 1.6 * sx, fill: "#FFFFFF" });
-    }
-
-    if (st.eyes === "closed") {
-      shapes.push({ kind: "path", d: "M " + D(30, 36) + " Q " + D(32, 37.8) + " " + D(34, 36), stroke: "#090D16", strokeWidth: 1.7 * sx, cap: "round" });
-    } else if (blob.state === "done") {
-      shapes.push({
-        kind: "path",
-        d: "M " + D(28, 36) + " Q " + D(32, 40) + " " + D(36, 36),
-        stroke: "#090D16",
-        strokeWidth: 2.0 * sx,
-        cap: "round",
-      });
-    } else if (blob.state === "error") {
-      shapes.push({
-        kind: "path",
-        d: "M " + D(28, 38) + " Q " + D(32, 33) + " " + D(36, 38),
-        stroke: "#090D16",
-        strokeWidth: 2.0 * sx,
-        cap: "round",
-      });
-    } else {
-      shapes.push({ kind: "circle", center: p(32, 35), radius: 2.2 * sx, fill: "#090D16" });
-    }
-    if (fadeK < 1) applyFadeToShapes(shapes, fadeStart, fadeK);
-  }
-
-  function buildBlobLayers(roster, mode, now) {
-    const animate = !reducedMotion && !paused;
-    const sec = animate ? now / 1000 : 0;
-    const back = [];
-    const front = [];
-    const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
-
-    // Drifting pollen motes across the whole panel.
-    for (let i = 0; i < 6; i++) {
-      const bx = 20 + ((i * 97) % Math.max(40, PANEL_W - 40));
-      const drift = animate ? (sec * (7 + (i % 4) * 2.2)) % 300 : (i * 23) % 180;
-      const by = PANEL_H - 20 - ((i * 53 + drift) % Math.max(100, PANEL_H - 80));
-      const px = bx + (animate ? Math.sin(sec * 0.9 + i * 1.7) * 16 : 0);
-      const a = animate ? 0.22 + 0.32 * (0.5 + 0.5 * Math.sin(sec * 2.4 + i * 2.1)) : 0.28;
-      front.push({ kind: "circle", center: [Number(px.toFixed(1)), Number(pyFix(by).toFixed(1))], radius: i % 3 === 0 ? 2.0 : 1.3, fill: blobAlpha(cfg.color, a) });
-    }
-
-    const pointerActive =
-      blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1500;
-    if (pointerActive) {
-      front.push({
-        kind: "circle",
-        center: [blobPhysics.pointer.x, blobPhysics.pointer.y],
-        radius: 70,
-        gradient: {
-          kind: "radial",
-          center: [blobPhysics.pointer.x, blobPhysics.pointer.y],
-          radius: 70,
-          stops: [
-            { offset: 0, color: blobAlpha(cfg.color, 0.16) },
-            { offset: 1, color: blobAlpha(cfg.color, 0) },
-          ],
-        },
-      });
-    }
-
-    roster.forEach((blob, idx) => {
-      const target = blob.behind ? back : front;
-      pushBlobShape(target, blob, idx, sec, animate, now);
-    });
-    return { back: back, front: front };
-  }
-
   function pyFix(v) {
     return Number.isFinite(v) ? v : 0;
-  }
-
-  function miniStatIcon(key, iconName, color) {
-    if (iconName === "flag") {
-      return ui.canvas({
-        key: key + "-icon",
-        w: 11,
-        h: 11,
-        viewBox: [12, 12],
-        role: "presentation",
-        shapes: [
-          { kind: "line", from: [2.5, 1.5], to: [2.5, 10.5], color: color, width: 1.2, cap: "round" },
-          { kind: "path", d: "M 2.5 2 L 9.5 2 L 7.8 4.5 L 9.5 7 L 2.5 7 Z", stroke: color, strokeWidth: 1.1, fill: blobAlpha(color, 0.14), join: "round" },
-        ],
-      });
-    }
-    if (typeof ui.icon === "function") {
-      return ui.icon(iconName, { key: key + "-icon", size: 11, color: color });
-    }
-    return null;
-  }
-
-  function amoStatTile(key, label, value, accent, highlight, glow, iconName) {
-    const iconColor = highlight || AMO.muted;
-    const inner = ui.col(
-      { key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 },
-      [
-        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
-          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
-          iconName ? miniStatIcon(key, iconName, iconColor) : null,
-        ]),
-        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
-      ],
-    );
-    if (glow && glow.bends) {
-      const w = glow.w || 88;
-      const h = glow.h || 52;
-      const border = highlight ? blobAlpha(highlight, 0.55) : glow.border || AMO.line;
-      const bg = ui.canvas({
-        key: key + "-bent-bg",
-        w: "full",
-        h: "full",
-        pin: { left: 0, top: 0, right: 0, bottom: 0 },
-        viewBox: [w, h],
-        shapes: bentPanelShapes(glow.bends, w, h, border, glow),
-        role: "presentation",
-      });
-      return ui.box(
-        {
-          key,
-          grow: 1,
-          minW: 0,
-          h: h,
-          offset: glow.offset,
-          scale: glow.scale,
-          rotate: glow.rotate,
-        },
-        [bg, inner],
-      );
-    }
-    return ui.col(
-      {
-        key,
-        gap: 2,
-        pad: 6,
-        px: 8,
-        fill: AMO.card,
-        border: highlight ? blobAlpha(highlight, 0.55) : AMO.line,
-        radius: 5,
-        grow: 1,
-        minW: 0,
-      },
-      [
-        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
-          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
-          iconName ? miniStatIcon(key, iconName, iconColor) : null,
-        ]),
-        ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
-      ],
-    );
-  }
-
-  function loserHorizontalEdge(xStart, xEnd, y, contactX, bend, radius) {
-    if (Math.abs(bend) < 0.15) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
-    const minX = Math.min(xStart, xEnd);
-    const maxX = Math.max(xStart, xEnd);
-    const span = maxX - minX;
-    if (span <= 4) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
-    const inset = Math.min(18, span * 0.18);
-    const cx = Math.max(minX + inset, Math.min(maxX - inset, contactX));
-    const peakY = y + bend;
-    const dir = xEnd >= xStart ? 1 : -1;
-    const aSpan = Math.abs(cx - xStart);
-    const bSpan = Math.abs(xEnd - cx);
-    // Curve the ENTIRE edge (no straight L segments left underneath): two
-    // cubics from the start corner, up to the contact peak, and back to the
-    // end corner. Tangent stays horizontal at both corners and at the peak.
-    return "C " + (xStart + dir * aSpan * 0.3).toFixed(2) + " " + y.toFixed(2) +
-      ", " + (cx - dir * aSpan * 0.22).toFixed(2) + " " + peakY.toFixed(2) +
-      ", " + cx.toFixed(2) + " " + peakY.toFixed(2) +
-      " C " + (cx + dir * bSpan * 0.22).toFixed(2) + " " + peakY.toFixed(2) +
-      ", " + (xEnd - dir * bSpan * 0.3).toFixed(2) + " " + y.toFixed(2) +
-      ", " + xEnd.toFixed(2) + " " + y.toFixed(2);
-  }
-
-  function loserVerticalEdge(yStart, yEnd, x, contactY, bend, radius) {
-    if (Math.abs(bend) < 0.15) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
-    const minY = Math.min(yStart, yEnd);
-    const maxY = Math.max(yStart, yEnd);
-    const span = maxY - minY;
-    if (span <= 4) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
-    const inset = Math.min(14, span * 0.18);
-    const cy = Math.max(minY + inset, Math.min(maxY - inset, contactY));
-    const peakX = x + bend;
-    const dir = yEnd >= yStart ? 1 : -1;
-    const aSpan = Math.abs(cy - yStart);
-    const bSpan = Math.abs(yEnd - cy);
-    return "C " + x.toFixed(2) + " " + (yStart + dir * aSpan * 0.3).toFixed(2) +
-      ", " + peakX.toFixed(2) + " " + (cy - dir * aSpan * 0.22).toFixed(2) +
-      ", " + peakX.toFixed(2) + " " + cy.toFixed(2) +
-      " C " + peakX.toFixed(2) + " " + (cy + dir * bSpan * 0.22).toFixed(2) +
-      ", " + x.toFixed(2) + " " + (yEnd - dir * bSpan * 0.3).toFixed(2) +
-      ", " + x.toFixed(2) + " " + yEnd.toFixed(2);
-  }
-
-  function bentPanelPath(b, w, h) {
-    const pw = Math.max(20, w || 100);
-    const ph = Math.max(20, h || 100);
-    const r = Math.min(7, Math.max(3, Math.min(pw, ph) * 0.1));
-    const hRad = Math.min(52, Math.max(16, pw * 0.34));
-    const vRad = Math.min(48, Math.max(14, ph * 0.44));
-    const top = b ? b.top : 0;
-    const right = b ? b.right : 0;
-    const bottom = b ? b.bottom : 0;
-    const left = b ? b.left : 0;
-    const topEdge = loserHorizontalEdge(r, pw - r, 0, pw * (b ? b.topPos : 0.5), top, hRad);
-    const rightEdge = loserVerticalEdge(r, ph - r, pw, ph * (b ? b.rightPos : 0.5), right, vRad);
-    const bottomEdge = loserHorizontalEdge(pw - r, r, ph, pw * (b ? b.bottomPos : 0.5), bottom, hRad);
-    const leftEdge = loserVerticalEdge(ph - r, r, 0, ph * (b ? b.leftPos : 0.5), left, vRad);
-    return "M " + r.toFixed(2) + " 0 " + topEdge +
-      " Q " + pw.toFixed(2) + " 0, " + pw.toFixed(2) + " " + r.toFixed(2) + " " + rightEdge +
-      " Q " + pw.toFixed(2) + " " + ph.toFixed(2) + ", " + (pw - r).toFixed(2) + " " + ph.toFixed(2) + " " + bottomEdge +
-      " Q 0 " + ph.toFixed(2) + ", 0 " + (ph - r).toFixed(2) + " " + leftEdge +
-      " Q 0 0, " + r.toFixed(2) + " 0 Z";
-  }
-
-  function bentPanelShapes(b, w, h, stroke, glowInfo) {
-    const pw = Math.max(20, w || 100);
-    const ph = Math.max(20, h || 100);
-    const path = bentPanelPath(b, pw, ph);
-    const shapes = [
-      // Clean matte AMOLED card surface matching Stitch (#0A0A0A resting).
-      {
-        kind: "path",
-        d: path,
-        fill: AMO.card,
-      },
-    ];
-    const hasGlow = glowInfo && glowInfo.prox > 0.03 && glowInfo.color;
-    if (hasGlow) {
-      const prox = Math.min(1.25, glowInfo.prox);
-      const gx = Number(((glowInfo.glowX != null ? glowInfo.glowX : 0.5) * pw).toFixed(1));
-      const gy = Number(((glowInfo.glowY != null ? glowInfo.glowY : 0.5) * ph).toFixed(1));
-      const glowR = Math.min(145, Math.max(68, Math.max(pw, ph) * 0.48));
-      // Clipped radial bloom inside the bent card silhouette (zero bleed outside).
-      shapes.push({
-        kind: "path",
-        d: path,
-        gradient: {
-          kind: "radial",
-          center: [gx, gy],
-          radius: glowR,
-          stops: [
-            { offset: 0, color: blobAlpha(glowInfo.color, Math.min(0.32, 0.24 * prox)) },
-            { offset: 0.45, color: blobAlpha(glowInfo.color, Math.min(0.11, 0.08 * prox)) },
-            { offset: 1, color: blobAlpha(glowInfo.color, 0) },
-          ],
-        },
-      });
-      // Localized halftone dot cluster ONLY inside active card near contact point.
-      // Dots are merged into 4 alpha-tier SVG paths (instead of one shape per dot) to keep
-      // per-frame canvas op counts low on busy boards.
-      const step = 16;
-      const dotMaxR = Math.min(glowR * 0.8, 96);
-      const minX = 6;
-      const maxX = pw - 6;
-      const minY = 6;
-      const maxY = ph - 6;
-      const xStart = Math.max(minX, Math.floor((gx - dotMaxR) / step) * step + 5);
-      const xEnd = Math.min(maxX, gx + dotMaxR);
-      const yStart = Math.max(minY, Math.floor((gy - dotMaxR) / step) * step + 5);
-      const yEnd = Math.min(maxY, gy + dotMaxR);
-      const dotTiers = ["", "", "", ""];
-      const dotR = 1.1;
-      for (let dy = yStart; dy <= yEnd; dy += step) {
-        for (let dx = xStart; dx <= xEnd; dx += step) {
-          const dist = Math.hypot(dx - gx, dy - gy);
-          if (dist < dotMaxR) {
-            const fade = 1 - dist / dotMaxR;
-            const alpha = fade * fade * Math.min(0.62, 0.48 * prox);
-            if (alpha > 0.035) {
-              const ti = Math.min(3, Math.floor(fade * 4));
-              const px1 = dx.toFixed(1);
-              const py1 = dy.toFixed(1);
-              dotTiers[ti] += "M" + px1 + " " + (Number(py1) - dotR).toFixed(1) + "a" + dotR + " " + dotR + " 0 1 0 0 " + 2 * dotR + "a" + dotR + " " + dotR + " 0 1 0 0 " + -2 * dotR;
-            }
-          }
-        }
-      }
-      const baseDotAlpha = Math.min(0.62, 0.48 * prox);
-      dotTiers.forEach((d, ti) => {
-        if (!d) return;
-        const fadeMid = (ti + 0.5) / 4;
-        shapes.push({ kind: "path", d, fill: blobAlpha(glowInfo.color, fadeMid * fadeMid * baseDotAlpha) });
-      });
-    }
-    // Crisp 1px bent outline (aspect-accurate in pixel viewBox).
-    shapes.push({
-      kind: "path",
-      d: path,
-      stroke: stroke || AMO.line,
-      strokeWidth: hasGlow ? 1.15 : 1.0,
-      join: "round",
-    });
-    return shapes;
-  }
-
-  function amoCard(key, children, extra) {
-    const e = extra || {};
-    const glow = e.glow;
-    if (e.bends || (glow && glow.bends)) {
-      const bends = e.bends || glow.bends;
-      const w = (glow && glow.w) || Math.max(80, PANEL_W - 20);
-      const h = (glow && glow.h) || 80;
-      const bg = ui.canvas({
-        key: key + "-bent-bg",
-        w: "full",
-        h: "full",
-        pin: { left: 0, top: 0, right: 0, bottom: 0 },
-        viewBox: [w, h],
-        shapes: bentPanelShapes(bends, w, h, e.border || AMO.line, glow),
-        role: "presentation",
-      });
-      return ui.box(
-        {
-          key,
-          w: "full",
-          h: h,
-          pad: e.pad != null ? e.pad : 8,
-          gap: e.gap != null ? e.gap : 6,
-          offset: e.offset,
-          scale: e.scale,
-          rotate: e.rotate,
-        },
-        [bg, ui.col({ key: key + "-inner", w: "full", gap: e.gap != null ? e.gap : 6 }, children)],
-      );
-    }
-    const props = {
-      key,
-      gap: 6,
-      pad: 8,
-      fill: AMO.card,
-      border: AMO.line,
-      radius: e.radius != null ? e.radius : 8,
-      ...e,
-    };
-    return ui.col(props, children);
   }
 
   function amoSectionHead(key, title, meta, metaColor) {
@@ -2829,477 +1893,9 @@ module.exports = plugin.defineWindow((ctx) => {
     return shapes;
   }
 
-  function lerpKeys(keys, p) {
-    for (let i = 1; i < keys.length; i++) {
-      if (p <= keys[i][0]) {
-        const a = keys[i - 1];
-        const b = keys[i];
-        const f = (p - a[0]) / Math.max(1e-6, b[0] - a[0]);
-        return a.slice(1).map((v, j) => v + (b[j + 1] - v) * f);
-      }
-    }
-    return keys[keys.length - 1].slice(1);
-  }
-
   // Stitch title-bar logo animations (moteLogoFloat / moteIdleFloat / logoCelebrateHop / errorLogoJitter).
-  function logoAnim(mode, tSec) {
-    const t = tSec || 0;
-    const loop = (dur, off) => ((((t / dur) + (off || 0)) % 1) + 1) % 1;
-    if (mode === "working") {
-      const p = loop(2.4);
-      const [y, sx, sy] = lerpKeys([[0, 0, 1, 1], [0.25, -2.5, 0.96, 1.05], [0.5, 0, 1.06, 0.94], [0.75, -1.5, 0.98, 1.03], [1, 0, 1, 1]], p);
-      return { x: 0, y, scale: Math.sqrt(sx * sy), rotate: 0 };
-    }
-    if (mode === "completed") {
-      const p = loop(2.2);
-      const [y, s, rot] = lerpKeys([[0, 0, 1, 0], [0.25, -4, 1.06, -6], [0.5, 0, 0.98, 4], [0.75, -3, 1.05, 5], [1, 0, 1, 0]], p);
-      return { x: 0, y, scale: s, rotate: rot };
-    }
-    if (mode === "error") {
-      const p = loop(1.1);
-      // errorLogoJitter 1.1s steps(2, end): snap between keyframes.
-      const K = [
-        [0, 0, 0, 1, 0],
-        [0.12, -1.5, 1, 1.04, -2],
-        [0.24, 1.5, -1, 0.97, 2],
-        [0.36, -1, -1.5, 1.05, -1.5],
-        [0.48, 1.5, 1, 0.98, 1.5],
-        [0.6, 0, 0, 1.02, 0],
-        [0.72, -1.5, 0.5, 1.06, -2.5],
-        [0.84, 1, -1, 0.98, 1],
-        [1, 0, 0, 1, 0],
-      ];
-      let v = K[K.length - 1];
-      for (let i = 1; i < K.length; i++) {
-        if (p < K[i][0]) { v = K[i]; break; }
-      }
-      return { x: v[1], y: v[2], scale: v[3], rotate: v[4] };
-    }
-    // idle: moteIdleFloat 3.4s
-    const p = loop(3.4);
-    const [y, sx, sy] = lerpKeys([[0, 0, 1, 1], [0.5, -2.5, 1.05, 0.95], [1, 0, 1, 1]], p);
-    return { x: 0, y, scale: Math.sqrt(sx * sy), rotate: 0 };
-  }
-
   // Exact Stitch title-bar backgrounds (running / idle / completed / error).
-  function titleBarBgShapes(mode, tSec) {
-    const W = 400;
-    const H = 44;
-    const t = tSec || 0;
-    const s = [];
-    const EM = "#10B981";
-    const AM = "#F59E0B";
-    const VI = "#8B5CF6";
-    const RD = "#EF4444";
-    const smooth = (x) => x * x * (3 - 2 * x);
-    const tri = (p) => (p < 0.5 ? smooth(p * 2) : smooth((1 - p) * 2));
-    const loop = (dur, off) => ((((t / dur) + (off || 0)) % 1) + 1) % 1;
-    const snap = (keys, p) => {
-      let v = keys[keys.length - 1];
-      for (let i = 1; i < keys.length; i++) if (p < keys[i][0]) { v = keys[i]; break; }
-      return v;
-    };
-
-    // Skewed diagonal beam: CSS translateX + skewX(deg) + 90deg gradient.
-    function beam(x, width, skewDeg, stops) {
-      const shift = H * Math.tan((skewDeg * Math.PI) / 180);
-      s.push({
-        kind: "polygon",
-        points: [[x, 0], [x + width, 0], [x + width + shift, H], [x + shift, H]],
-        gradient: { kind: "linear", from: [x, 0], to: [x + width, 0], stops: stopsOf(stops) },
-      });
-    }
-
-    // CSS linear-gradient(115deg, ...) with background-size: 260% 260% and background-position 0% → 100% → 0%.
-    function wave115(stops, dur) {
-      const a = tri(loop(dur));
-      const ang = (115 * Math.PI) / 180;
-      const dx = Math.sin(ang);
-      const dy = -Math.cos(ang);
-      const baseLen = Math.abs(W * dx) + Math.abs(H * dy);
-      const span = baseLen * 2.6;
-      const slide = 1.6 * a * baseLen;
-      const cx = W / 2 - dx * slide;
-      const cy = H / 2 - dy * slide;
-      s.push({
-        kind: "rect", x: 0, y: 0, w: W, h: H,
-        gradient: {
-          kind: "linear",
-          from: [cx - (dx * span) / 2, cy - (dy * span) / 2],
-          to: [cx + (dx * span) / 2, cy + (dy * span) / 2],
-          stops: stopsOf(stops),
-        },
-      });
-    }
-
-    function radialBlob(cx, cy, r, stops) {
-      s.push({
-        kind: "circle", center: [cx, cy], radius: r,
-        gradient: { kind: "radial", center: [cx, cy], radius: r, stops: stopsOf(stops) },
-      });
-    }
-
-    if (mode === "idle") {
-      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#09060E" });
-      // aurora-wave-1 (6.5s): amber @ 28%/50% + violet @ 75%/45% (opacity-75)
-      const a1 = tri(loop(6.5));
-      const d1x = W * (-0.22 + 0.40 * a1);
-      const d1y = H * (-0.10 + 0.22 * a1);
-      const k1 = 1 + 0.18 * a1;
-      radialBlob(W * 0.28 + d1x, H * 0.5 + d1y, 175 * k1, [[0, blobAlpha(AM, 0.72 * 0.75)], [0.45, blobAlpha(AM, 0.18 * 0.75)], [0.72, blobAlpha(AM, 0)]]);
-      radialBlob(W * 0.75 + d1x, H * 0.45 + d1y, 150 * k1, [[0, blobAlpha(VI, 0.68 * 0.75)], [0.65, blobAlpha(VI, 0)]]);
-      // aurora-wave-2 (8s): violet @ 70%/55% + amber @ 25%/60% (opacity-70)
-      const a2 = tri(loop(8));
-      const d2x = W * (0.20 - 0.40 * a2);
-      const d2y = H * (0.10 - 0.22 * a2);
-      const k2 = 1.1 - 0.15 * a2;
-      radialBlob(W * 0.70 + d2x, H * 0.55 + d2y, 155 * k2, [[0, blobAlpha(VI, 0.75 * 0.70)], [0.45, blobAlpha(VI, 0.20 * 0.70)], [0.70, blobAlpha(VI, 0)]]);
-      radialBlob(W * 0.25 + d2x, H * 0.60 + d2y, 140 * k2, [[0, blobAlpha(AM, 0.55 * 0.70)], [0.60, blobAlpha(AM, 0)]]);
-      // light-streak 4.2s ease-in-out: translateX(-140% → 260%) skewX(-24deg)
-      const sw = W * 0.233;
-      const lp = loop(4.2);
-      const lx = sw * (-1.4 + 4.0 * smooth(lp));
-      const lop = lp < 0.2 ? smooth(lp / 0.2) * 0.85 : lp < 0.8 ? 0.85 : smooth((1 - lp) / 0.2) * 0.85;
-      beam(lx, sw, -24, [[0, blobAlpha(AM, 0)], [0.5, blobAlpha(AM, 0.35 * lop)], [1, blobAlpha(AM, 0)]]);
-      // 5 drifting embers (emberDrift 3.6s ease-out)
-      const embers = [
-        [0.16, 4, AM, 3.0, 0],
-        [0.38, 2, "#C4B5FD", 2.0, 0.9],
-        [0.56, 4, "#FBBF24", 3.0, 1.7],
-        [0.72, 2, AM, 2.0, 2.4],
-        [0.86, 4, "#A78BFA", 3.0, 1.2],
-      ];
-      const eo = (p) => (p <= 0 ? 0 : 1 - (1 - p) * (1 - p));
-      embers.forEach(([fx, bottom, col, r, delay]) => {
-        const p = loop(3.6, -delay / 3.6);
-        const pe = eo(p);
-        const tx = 18 * pe;
-        const ty = 14 - 40 * pe;
-        const sc = 0.6 + 0.55 * pe;
-        const op = p < 0.25 ? p / 0.25 : p < 0.75 ? 1 - 0.15 * ((p - 0.25) / 0.5) : 0.85 * (1 - (p - 0.75) / 0.25);
-        const x = W * fx + tx;
-        const y = H - bottom - r + ty;
-        s.push({ kind: "circle", center: [x, y], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
-      });
-      return s;
-    }
-
-    if (mode === "completed") {
-      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
-      // titlebar-celebrate-waves (115deg, 260% size, titleWaveSweep 4.5s)
-      wave115([
-        [0, blobAlpha(EM, 0.28)],
-        [0.25, blobAlpha(AM, 0.22)],
-        [0.5, blobAlpha(EM, 0.36)],
-        [0.75, blobAlpha(AM, 0.28)],
-        [1, blobAlpha(EM, 0.28)],
-      ], 4.5);
-      // energy beams: diagonalBeam 2.8s linear infinite, beam2 delayed 1.4s
-      const b1w = W * 0.32;
-      const p1 = loop(2.8);
-      const o1 = p1 < 0.2 ? (p1 / 0.2) * 0.85 : p1 < 0.8 ? 0.85 : Math.max(0, (1 - p1) / 0.2) * 0.85;
-      beam(b1w * (-1.4 + 4.8 * p1), b1w, -24, [[0, blobAlpha(EM, 0)], [0.35, blobAlpha(EM, 0.45 * o1)], [0.55, blobAlpha(AM, 0.55 * o1)], [1, blobAlpha(AM, 0)]]);
-      const b2w = W * 0.24;
-      const p2 = loop(2.8, -1.4 / 2.8);
-      const o2 = p2 < 0.2 ? (p2 / 0.2) * 0.85 : p2 < 0.8 ? 0.85 : Math.max(0, (1 - p2) / 0.2) * 0.85;
-      beam(b2w * (-1.4 + 4.8 * p2), b2w, -24, [[0, blobAlpha(AM, 0)], [0.45, blobAlpha(AM, 0.45 * o2)], [0.65, blobAlpha(EM, 0.5 * o2)], [1, blobAlpha(EM, 0)]]);
-      // 5 rising sparkles (sparkleRise 2.2s ease-out)
-      const sparkles = [
-        [0.14, 4, EM, 3.0, 0],
-        [0.28, 2, AM, 2.0, 0.45],
-        [0.48, 6, AM, 3.0, 0.9],
-        [0.65, 3, EM, 2.0, 1.35],
-        [0.82, 5, EM, 3.0, 1.75],
-      ];
-      sparkles.forEach(([fx, bottom, col, r, delay]) => {
-        const p = loop(2.2, -delay / 2.2);
-        const [yOff, sc, op] = lerpKeys([
-          [0, 18, 0.4, 0],
-          [0.3, 4, 1.1, 1],
-          [0.8, -14.57, 0.671, 0.85],
-          [1, -22, 0.5, 0],
-        ], p);
-        s.push({ kind: "circle", center: [W * fx, H - bottom - r + yOff], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
-      });
-      return s;
-    }
-
-    if (mode === "error") {
-      s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
-      // error-wave-bg 1.4s ease-in-out (errorWavePulse): opacity .65→1, translateX -8%→8%, scale 1→1.08
-      const ep = tri(loop(1.4));
-      const eOp = 0.65 + 0.35 * ep;
-      const eTx = W * (-0.08 + 0.16 * ep);
-      const eSc = 1 + 0.08 * ep;
-      const eCx = W / 2;
-      const [sx0, sy0] = [W * 0.18, H * 0.5];
-      const [sx1, sy1] = [W * 0.82, H * 0.5];
-      const c1x = eCx + (sx0 - eCx) * eSc + eTx;
-      const c2x = eCx + (sx1 - eCx) * eSc + eTx;
-      s.push({
-        kind: "rect", x: 0, y: 0, w: W, h: H,
-        gradient: {
-          kind: "linear", from: [0, 0], to: [W, 0],
-          stops: stopsOf([
-            [0, blobAlpha(RD, 0.22 * eOp)],
-            [0.5, blobAlpha(AM, 0.16 * eOp)],
-            [1, blobAlpha(RD, 0.24 * eOp)],
-          ]),
-        },
-      });
-      s.push({
-        kind: "circle", center: [c1x, H / 2], radius: 190 * eSc,
-        gradient: { kind: "radial", center: [c1x, H / 2], radius: 190 * eSc, stops: stopsOf([[0, blobAlpha(RD, 0.42 * eOp)], [0.55, blobAlpha(RD, 0)]]) },
-      });
-      s.push({
-        kind: "circle", center: [c2x, H / 2], radius: 190 * eSc,
-        gradient: { kind: "radial", center: [c2x, H / 2], radius: 190 * eSc, stops: stopsOf([[0, blobAlpha(AM, 0.34 * eOp)], [0.55, blobAlpha(AM, 0)]]) },
-      });
-      // error-scanline: 1.15s linear infinite, left half element translateX(-100%→220%) skewX(-18deg)
-      const scanW = W * 0.5;
-      const esp = loop(1.15);
-      const ex = scanW * (-1.0 + 3.2 * esp);
-      beam(ex, scanW, -18, [[0, blobAlpha(RD, 0)], [0.45, blobAlpha(RD, 0.55)], [0.5, blobAlpha(AM, 0.65)], [0.55, blobAlpha(RD, 0.55)], [1, blobAlpha(RD, 0)]]);
-      // error-glitch-flash 1.8s steps(1, end) — repeating horizontal stripes red 2px / 3px gaps
-      const gp = (t % 1.8) / 1.8;
-      const [gOp, gDx] = gp >= 0.86 && gp < 0.88 ? [0.85, 2] : gp >= 0.88 && gp < 0.9 ? [0.15, -2] : gp >= 0.9 && gp < 0.92 ? [0.9, 1] : [0, 0];
-      if (gOp > 0) {
-        for (let y = 0; y < H; y += 5) {
-          s.push({ kind: "rect", x: gDx, y, w: W, h: 2, fill: blobAlpha(RD, 0.28 * gOp) });
-        }
-      }
-      return s;
-    }
-
-    // running / working
-    s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: "#000000" });
-    wave115([
-      [0, "#000000F2"],
-      [0.22, blobAlpha(EM, 0.32)],
-      [0.45, blobAlpha(AM, 0.28)],
-      [0.68, blobAlpha(EM, 0.36)],
-      [0.85, blobAlpha(AM, 0.22)],
-      [1, "#000000F2"],
-    ], 4.5);
-    // running-grid-lines: 16px grid, gridScroll 2.2s linear (bg-position 0 0 → 24px 12px)
-    const gx = ((t * 24) / 2.2) % 16;
-    const gy = ((t * 12) / 2.2) % 16;
-    let gridV = "";
-    for (let x = -16 + gx; x < W; x += 16) {
-      gridV += "M" + x.toFixed(1) + " 0L" + x.toFixed(1) + " " + H + " ";
-    }
-    let gridH = "";
-    for (let y = -16 + gy; y < H; y += 16) {
-      gridH += "M0 " + y.toFixed(1) + "L" + W + " " + y.toFixed(1) + " ";
-    }
-    s.push({ kind: "path", d: gridV, stroke: blobAlpha(EM, 0.18 * 0.75), strokeWidth: 1 });
-    s.push({ kind: "path", d: gridH, stroke: blobAlpha(AM, 0.14 * 0.75), strokeWidth: 1 });
-    // energy beams: emerald 2.6s, amber 3.4s delay 1.1s; translateX(-140% → 340%) skewX(-24deg)
-    const bw1 = W * 0.233;
-    const bp1 = smooth(loop(2.6));
-    beam(bw1 * (-1.4 + 4.8 * bp1), bw1, -24, [[0, blobAlpha(EM, 0)], [0.5, blobAlpha(EM, 0.55)], [1, blobAlpha(EM, 0)]]);
-    const bw2 = W * 0.20;
-    const bp2 = smooth(loop(3.4, -1.1 / 3.4));
-    beam(bw2 * (-1.4 + 4.8 * bp2), bw2, -24, [[0, blobAlpha(AM, 0)], [0.5, blobAlpha(AM, 0.45)], [1, blobAlpha(AM, 0)]]);
-    // 4 floating particles (particleFloat 2s ease-in-out)
-    const pts = [
-      [0.24, 0.65, EM, 3.0, 0],
-      [0.42, 0.72, AM, 2.0, 0.55],
-      [0.58, 0.60, EM, 3.0, 1.05],
-      [0.71, 0.70, AM, 2.0, 1.45],
-    ];
-    pts.forEach(([fx, fy, col, r, delay]) => {
-      const p = loop(2.0, -delay / 2.0);
-      const [yOff, sc, op] = lerpKeys([[0, 8, 0.7, 0], [0.3, 0.6, 0.85, 1], [0.7, -7, 1.06, 0.9], [1, -14, 1.2, 0]], p);
-      s.push({ kind: "circle", center: [W * fx + r, H * fy + r + yOff], radius: r * sc, fill: blobAlpha(col, Math.max(0, op) * 0.95) });
-    });
-    return s;
-  }
-
   // Status pill dot: animate-ping (running/completed), idleDotPulse (idle), fast ping (error).
-  function statusPingShapes(color, mode, tSec) {
-    const t = tSec || 0;
-    const cx = 8;
-    const cy = 8;
-    const core = 4;
-    if (mode === "idle") {
-      const p = ((t / 2.4) % 1 + 1) % 1;
-      const a = p < 0.5 ? p * 2 : (1 - p) * 2;
-      const sc = 0.9 + 0.35 * a;
-      return [
-        { kind: "circle", center: [cx, cy], radius: 9 + 3 * a, fill: blobAlpha(color, 0.25 + 0.2 * a) },
-        { kind: "circle", center: [cx, cy], radius: core * sc, fill: blobAlpha(color, 0.65 + 0.35 * a) },
-      ];
-    }
-    const dur = mode === "error" ? 0.75 : 1.0;
-    const p = ((t / dur) % 1 + 1) % 1;
-    const ringR = core * (1 + p);
-    const ringA = (mode === "error" ? 0.85 : 0.75) * (1 - p);
-    return [
-      { kind: "circle", center: [cx, cy], radius: ringR, fill: blobAlpha(color, ringA) },
-      { kind: "circle", center: [cx, cy], radius: core, fill: color },
-    ];
-  }
-
-  function smallDarkBtn(key, label, onPress, extra) {
-    return ui.row(
-      {
-        key,
-        gap: 4,
-        align: "center",
-        justify: "center",
-        pad: 2,
-        px: 6,
-        py: 2,
-        gradient: [AMO.steelA, AMO.steelB],
-        angle: 180,
-        border: AMO.line2,
-        radius: 4,
-        onPress,
-        ...(extra || {}),
-      },
-      [typeof label === "string" ? ui.text(label, { key: key + "-text", size: 10, weight: 650, color: AMO.dim }) : label],
-    );
-  }
-
-  function mixHex(a, b, t) {
-    const ca = String(a || "#000000").replace("#", "");
-    const cb = String(b || "#000000").replace("#", "");
-    const pa = ca.length >= 6 ? ca.slice(0, 6) : "000000";
-    const pb = cb.length >= 6 ? cb.slice(0, 6) : "000000";
-    const k = Math.max(0, Math.min(1, t));
-    const out = [0, 1, 2].map((i) => {
-      const va = parseInt(pa.slice(i * 2, i * 2 + 2), 16) || 0;
-      const vb = parseInt(pb.slice(i * 2, i * 2 + 2), 16) || 0;
-      return Math.round(va + (vb - va) * k).toString(16).padStart(2, "0");
-    });
-    return "#" + out.join("").toUpperCase();
-  }
-
-  const panelBendState = {};
-
-  function panelGlow(key, y0, y1, roster, mode, xLArg, xRArg) {
-    const xL = xLArg != null ? xLArg : 10;
-    const xR = xRArg != null ? xRArg : Math.max(xL + 20, PANEL_W - 10);
-    const yT = y0;
-    const yB = y1;
-    const w = Math.max(40, Math.round(xR - xL));
-    const h = Math.max(36, Math.round(yB - yT));
-    const amp = Math.min(16, Math.max(7, Math.min(w, h) * 0.19));
-    let best = 0;
-    let color = null;
-    let ox = 0;
-    let oy = 0;
-    let rot = 0;
-    let tTop = 0, tRight = 0, tBottom = 0, tLeft = 0;
-    let tTopPos = 0.5, tRightPos = 0.5, tBottomPos = 0.5, tLeftPos = 0.5;
-    let tGlowX = 0.5, tGlowY = 0.5;
-
-    roster.forEach((b) => {
-      if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
-      const xOut = b.x < xL ? xL - b.x : b.x > xR ? b.x - xR : 0;
-      const yOut = b.y < yT ? yT - b.y : b.y > yB ? b.y - yB : 0;
-      const dRect = Math.hypot(xOut, yOut);
-      const dTop = Math.abs(b.y - yT) + xOut * 0.45;
-      const dBottom = Math.abs(b.y - yB) + xOut * 0.45;
-      const dLeft = Math.abs(b.x - xL) + yOut * 0.45;
-      const dRight = Math.abs(b.x - xR) + yOut * 0.45;
-      const minD = Math.min(dRect, dTop, dBottom, dLeft, dRight);
-      if (minD < 68) {
-        const stuckBoost = String(b.state) === "error" ? 1.25 : 1.0;
-        const prox = Math.max(0, 1 - minD / 68) * stuckBoost;
-        if (prox > best) {
-          best = prox;
-          const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-          color = st.base;
-          const cyMid = (yT + yB) / 2;
-          const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (yB - yT) / 2)));
-          const nx = b.x < (xL + xR) / 2 ? -1 : 1;
-          ox = -nx * 3.5 * prox;
-          oy = -ny * 2.5 * prox;
-          rot = nx * 0.65 * prox;
-          const relX = Math.max(0.08, Math.min(0.92, (b.x - xL) / Math.max(1, xR - xL)));
-          const relY = Math.max(0.08, Math.min(0.92, (b.y - yT) / Math.max(1, yB - yT)));
-          tGlowX = relX;
-          tGlowY = relY;
-          tTop = 0; tRight = 0; tBottom = 0; tLeft = 0;
-          if (minD === dTop) {
-            tTop = (b.y < yT ? 1 : -0.8) * amp * prox;
-            tTopPos = relX;
-          } else if (minD === dBottom) {
-            tBottom = (b.y > yB ? -1 : 0.8) * amp * prox;
-            tBottomPos = relX;
-          } else if (minD === dLeft) {
-            tLeft = (b.x < xL ? 1 : -0.8) * amp * prox;
-            tLeftPos = relY;
-          } else if (minD === dRight) {
-            tRight = (b.x > xR ? -1 : 0.8) * amp * prox;
-            tRightPos = relY;
-          }
-        }
-      }
-    });
-
-    let ps = panelBendState[key];
-    const now = Date.now();
-    if (!ps) {
-      ps = {
-        top: 0, topVel: 0, topPos: 0.5,
-        right: 0, rightVel: 0, rightPos: 0.5,
-        bottom: 0, bottomVel: 0, bottomPos: 0.5,
-        left: 0, leftVel: 0, leftPos: 0.5,
-        glowX: 0.5, glowY: 0.5,
-        last: now,
-      };
-      panelBendState[key] = ps;
-    }
-    if (!reducedMotion && !paused) {
-      const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
-      ps.last = now;
-      const stiff = Math.min(0.5, 0.22 * dt);
-      const damp = Math.pow(0.72, dt);
-      ps.topVel = (ps.topVel + (tTop - ps.top) * stiff) * damp;
-      ps.top += ps.topVel;
-      ps.rightVel = (ps.rightVel + (tRight - ps.right) * stiff) * damp;
-      ps.right += ps.rightVel;
-      ps.bottomVel = (ps.bottomVel + (tBottom - ps.bottom) * stiff) * damp;
-      ps.bottom += ps.bottomVel;
-      ps.leftVel = (ps.leftVel + (tLeft - ps.left) * stiff) * damp;
-      ps.left += ps.leftVel;
-      const lerpP = Math.min(0.6, 0.24 * dt);
-      ps.topPos += (tTopPos - ps.topPos) * lerpP;
-      ps.rightPos += (tRightPos - ps.rightPos) * lerpP;
-      ps.bottomPos += (tBottomPos - ps.bottomPos) * lerpP;
-      ps.leftPos += (tLeftPos - ps.leftPos) * lerpP;
-      ps.glowX += (tGlowX - ps.glowX) * lerpP;
-      ps.glowY += (tGlowY - ps.glowY) * lerpP;
-    }
-
-    const active = best > 0.03;
-    return {
-      w,
-      h,
-      color: color || AMO.line,
-      glowX: Number(ps.glowX.toFixed(3)),
-      glowY: Number(ps.glowY.toFixed(3)),
-      border: active && color ? blobAlpha(color, 0.30 + Math.min(0.6, best * 0.58)) : undefined,
-      fill: AMO.card,
-      offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: active ? 1 + 0.015 * best : 1,
-      rotate: active ? Number(rot.toFixed(2)) : 0,
-      bends: {
-        top: Number(ps.top.toFixed(2)),
-        right: Number(ps.right.toFixed(2)),
-        bottom: Number(ps.bottom.toFixed(2)),
-        left: Number(ps.left.toFixed(2)),
-        topPos: Number(ps.topPos.toFixed(3)),
-        rightPos: Number(ps.rightPos.toFixed(3)),
-        bottomPos: Number(ps.bottomPos.toFixed(3)),
-        leftPos: Number(ps.leftPos.toFixed(3)),
-      },
-      prox: best,
-    };
-  }
 
   function renderBlobsPanel() {
     const now = Date.now();
@@ -3457,8 +2053,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const statsY1 = 112;
     const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, statDefs.map((d, idx) => {
       const xL = 10 + idx * (statW + 6);
-      const glow = panelGlow("stat-" + idx, statsY0, statsY1, panelRoster, mode, xL, xL + statW);
-      return amoStatTile(d[0], d[1], d[2], d[3], d[4], glow, d[5]);
+      const glow = panelGlow({ key: "stat-" + idx, y0: statsY0, y1: statsY1, roster: panelRoster, mode, xL, xR: xL + statW });
+      return amoStatTile({ key: d[0], label: d[1], value: d[2], accent: d[3], highlight: d[4], glow, iconName: d[5] });
     }));
 
     const hubSub =
@@ -3510,6 +2106,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.text(cfg.hubTitle, { key: "sb-amo-hub-eyebrow", size: 10, weight: 650, color: AMO.dim, grow: 1 }),
       smallDarkBtn("sb-amo-pause", paused ? "Resume" : "Pause", () => {
         paused = !paused;
+        panelState.paused = paused; blobState.paused = paused;
         blobPhysics.last = 0;
         notifyPanelChanged();
       }, { fill: AMO.btn, gradient: undefined }),
@@ -3588,7 +2185,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const workY0 = statsY1 + 6;
     const workH = 164;
     const workY1 = workY0 + workH;
-    const workGlow = panelGlow("workhub", workY0, workY1, panelRoster, mode);
+    const workGlow = panelGlow({ key: "workhub", y0: workY0, y1: workY1, roster: panelRoster, mode });
     const workHub = amoCard("sb-amo-workhub", [hubHeader, hubCenter, legend].filter(Boolean), {
       border: mode === "error" ? blobAlpha(AMO.red, 0.5) : workGlow.border || AMO.line,
       glow: workGlow,
@@ -3628,7 +2225,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const objY0 = workY1 + 6;
     const objH = objectiveText.length > 64 ? 76 : 62;
     const objY1 = objY0 + objH;
-    const objGlow = panelGlow("objective", objY0, objY1, panelRoster, mode);
+    const objGlow = panelGlow({ key: "objective", y0: objY0, y1: objY1, roster: panelRoster, mode });
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -3699,7 +2296,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const memY0 = objY1 + 6;
     const memH = membersExpanded ? Math.min(240, 36 + roster.length * 40) : Math.max(82, 46 + Math.ceil(roster.length / 4) * 32);
     const memY1 = memY0 + memH;
-    const memGlow = panelGlow("members", memY0, memY1, panelRoster, mode);
+    const memGlow = panelGlow({ key: "members", y0: memY0, y1: memY1, roster: panelRoster, mode });
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("MEMBERS", { key: "sb-amo-members-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
@@ -3757,7 +2354,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const taskY0 = memY1 + 6;
     const taskH = tasksExpanded ? Math.min(240, 50 + Math.max(1, tasks.slice(0, 10).length) * 28) : 76;
     const taskY1 = taskY0 + taskH;
-    const taskGlow = panelGlow("tasks", taskY0, taskY1, panelRoster, mode);
+    const taskGlow = panelGlow({ key: "tasks", y0: taskY0, y1: taskY1, roster: panelRoster, mode });
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
@@ -3805,7 +2402,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const postY0 = taskY1 + 6;
     const postH = recent.length ? Math.min(240, 50 + recent.length * 56) : 78;
     const postY1 = postY0 + postH;
-    const postGlow = panelGlow("posts", postY0, postY1, panelRoster, mode);
+    const postGlow = panelGlow({ key: "posts", y0: postY0, y1: postY1, roster: panelRoster, mode });
     const postsCard = amoCard(
       "sb-amo-posts",
       [
@@ -3968,9 +2565,10 @@ module.exports = plugin.defineWindow((ctx) => {
           setTimeout(() => { if (!disposed) poll(); }, 0);
         }
         reducedMotion = !!(view && view.reducedMotion);
+        panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
         if (props && typeof props.active === "boolean") panelActive = props.active;
-        if (props && Number.isFinite(props.width) && props.width > 0) PANEL_W = props.width;
-        if (props && Number.isFinite(props.height) && props.height > 0) PANEL_H = props.height;
+        if (props && Number.isFinite(props.width) && props.width > 0) { PANEL_W = props.width; panelState.panelW = PANEL_W; blobState.panelW = PANEL_W; }
+        if (props && Number.isFinite(props.height) && props.height > 0) { PANEL_H = props.height; blobState.panelH = PANEL_H; }
         if (preferNative) return renderBlobsPanel();
         const base = currentBoardUrl();
         const embedUrl = buildBoardUrl(base, true);
@@ -4118,8 +2716,10 @@ module.exports = plugin.defineWindow((ctx) => {
         render(view, props) {
           try {
             reducedMotion = !!(view && view.reducedMotion);
-            if (props && Number.isFinite(props.width) && props.width > 0) globalW = props.width;
-            if (props && Number.isFinite(props.height) && props.height > 0) globalH = props.height;
+            panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
+        panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
+            if (props && Number.isFinite(props.width) && props.width > 0) { globalW = props.width; blobState.globalW = globalW; }
+            if (props && Number.isFinite(props.height) && props.height > 0) { globalH = props.height; blobState.globalH = globalH; }
             const built = buildGlobalOverlayShapes(Date.now());
             if (typeof ui.canvas !== "function") return null;
             const canvas = ui.canvas({
