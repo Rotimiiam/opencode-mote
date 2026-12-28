@@ -3288,12 +3288,6 @@ module.exports = plugin.defineWindow((ctx) => {
         : mode === "idle"
           ? blobAlpha(AMO.amber, 0.4)
           : blobAlpha(AMO.emerald, 0.5);
-    const logoBorder =
-      mode === "error"
-        ? blobAlpha(AMO.red, 0.8)
-        : mode === "completed"
-          ? blobAlpha(AMO.emerald, 0.6)
-          : blobAlpha(AMO.amber, 0.6);
     const pillColor = mode === "error" ? AMO.red : mode === "idle" ? AMO.amber : AMO.emerald;
     const pillBorder =
       mode === "error" ? blobAlpha(AMO.red, 0.7) : mode === "idle" ? blobAlpha(AMO.amber, 0.6) : pillColor;
@@ -3349,9 +3343,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 key: "sb-amo-logo-frame",
                 w: 28,
                 h: 28,
-                radius: 8,
-                fill: "#000000",
-                clip: true,
                 align: "center",
                 justify: "center",
                 offset: { x: logoA.x, y: logoA.y },
