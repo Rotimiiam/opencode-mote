@@ -1720,34 +1720,41 @@ module.exports = plugin.defineWindow((ctx) => {
     const members = Array.isArray(snap.members) ? snap.members : [];
     const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
     const status = String(board.status || "").toLowerCase();
-    const anyError =
-      status === "error" ||
-      members.some((m) => ["error", "failed", "killed"].includes(String(m && m.state).toLowerCase())) ||
-      tasks.some((t) => ["blocked", "failed", "error"].includes(String(t && t.status).toLowerCase()));
-    if (anyError) return "error";
-    const done = tasks.filter((t) => String(t && t.status).toLowerCase() === "done").length;
+    if (status === "error") return "error";
     const activeWorking = members.some(
       (m) => String(m && m.state).toLowerCase() === "working" && !isMemberStaleWorking(m, t),
     );
-    if (status === "completed" || (tasks.length > 0 && done === tasks.length && !activeWorking)) return "completed";
-    if (!activeWorking) return "idle";
-    return "working";
+    const hardError =
+      members.some((m) => ["error", "failed"].includes(String(m && m.state).toLowerCase())) ||
+      tasks.some((tk) => ["failed", "error"].includes(String(tk && tk.status).toLowerCase()));
+    const softBlocked =
+      members.some((m) => String(m && m.state).toLowerCase() === "killed") ||
+      tasks.some((tk) => String(tk && tk.status).toLowerCase() === "blocked");
+    // Killed/replaced workers and blocked tasks must not flip an actively running board into error.
+    if (activeWorking) return "working";
+    if (hardError || softBlocked) return "error";
+    const done = tasks.filter((tk) => String(tk && tk.status).toLowerCase() === "done").length;
+    if (status === "completed" || (tasks.length > 0 && done === tasks.length)) return "completed";
+    return "idle";
   }
 
   function blobStateFor(rawState, mode, index) {
     const r = String(rawState || "").toLowerCase();
     if (mode === "completed") return "done";
     if (mode === "idle") {
+      if (r === "killed") return "killed";
       if (r === "idle" || r === "hibernating") return r;
       return index % 3 === 2 ? "idle" : "hibernating";
     }
     if (mode === "error") {
-      if (["killed", "error", "failed", "blocked"].includes(r)) return "error";
+      if (r === "killed") return "killed";
+      if (["error", "failed", "blocked"].includes(r)) return "error";
       return "idle";
     }
+    if (r === "killed") return "killed";
     if (["working", "active", "assigned", "open"].includes(r)) return "working";
     if (["waiting", "pending", "queued"].includes(r)) return "waiting";
-    if (["killed", "error", "failed", "blocked"].includes(r)) return "error";
+    if (["error", "failed", "blocked"].includes(r)) return "error";
     return "waiting";
   }
 
@@ -1772,13 +1779,23 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function blobCounts(roster, mode) {
-    const counts = { working: 0, waiting: 0, done: 0, error: 0, idle: 0, hibernating: 0 };
+    const counts = { working: 0, waiting: 0, done: 0, error: 0, killed: 0, idle: 0, hibernating: 0 };
     roster.forEach((b) => {
       if (counts[b.state] !== undefined) counts[b.state] += 1;
     });
-    if (mode === "working") return (counts.working || 0) + " working · " + (counts.waiting || 0) + " waiting";
+    if (mode === "working") {
+      const parts = [(counts.working || 0) + " working", (counts.waiting || 0) + " waiting"];
+      if (counts.killed) parts.push(counts.killed + " stopped");
+      return parts.join(" · ");
+    }
     if (mode === "completed") return roster.length + " done · celebrating";
-    if (mode === "error") return (counts.error || 0) + " error · " + (counts.idle || 0) + " idle";
+    if (mode === "error") {
+      const parts = [];
+      if (counts.error) parts.push(counts.error + " error");
+      if (counts.killed) parts.push(counts.killed + " stopped");
+      parts.push((counts.idle || 0) + " idle");
+      return parts.join(" · ");
+    }
     return (counts.hibernating || 0) + " hibernating · " + (counts.idle || 0) + " idle";
   }
 
@@ -2875,7 +2892,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const claims = snap && Array.isArray(snap.claims) ? snap.claims : [];
     const members = snap && Array.isArray(snap.members) ? snap.members : [];
     const doneTasks = tasks.filter((t) => String(t && t.status).toLowerCase() === "done").length;
-    const blockedTask = tasks.find((t) => ["blocked", "failed", "error"].includes(String(t && t.status).toLowerCase())) || null;
+    const failedTask = tasks.find((t) => ["failed", "error"].includes(String(t && t.status).toLowerCase())) || null;
+    const blockedTask = tasks.find((t) => String(t && t.status).toLowerCase() === "blocked") || null;
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
 
@@ -2923,7 +2941,11 @@ module.exports = plugin.defineWindow((ctx) => {
       mode === "completed"
         ? "mission complete // " + doneTasks + "/" + tasks.length
         : mode === "error"
-          ? "halted // task failed"
+          ? failedTask || (board && String(board.status || "").toLowerCase() === "error")
+            ? "halted // task failed"
+            : blockedTask
+              ? "paused // task blocked"
+              : "stopped // workers exited"
           : mode === "idle"
             ? (!hasBoard && lastRpcDiag ? "idle · " + lastRpcDiag : "standby // idle")
             : "active // " + workingCount + " working";
@@ -3054,21 +3076,30 @@ module.exports = plugin.defineWindow((ctx) => {
       pad: 8,
     });
 
-    const objectiveLabel = mode === "error" ? "OBJECTIVE // BLOCKED" : "OBJECTIVE";
+    const objectiveLabel =
+      mode === "error"
+        ? failedTask
+          ? "OBJECTIVE // FAILED"
+          : "OBJECTIVE // BLOCKED"
+        : "OBJECTIVE";
     const objectiveText =
       mode === "idle"
         ? "No active objective. Swarm is hibernating and awaiting next directive."
-        : mode === "error" && blockedTask
-          ? "Blocked: Task #" + blockedTask.seq + " FAILED"
-          : (board && board.objective) || "No active objective yet.";
+        : mode === "error" && failedTask
+          ? "Failed: Task #" + failedTask.seq + (failedTask.label ? " — " + String(failedTask.label).slice(0, 48) : "")
+          : mode === "error" && blockedTask
+            ? "Blocked: Task #" + blockedTask.seq + (blockedTask.label ? " — " + String(blockedTask.label).slice(0, 48) : "")
+            : (board && board.objective) || "No active objective yet.";
     const objectiveBadge =
       mode === "completed"
         ? ui.row({ key: "sb-amo-obj-badge", gap: 4, align: "center", px: 5, py: 1, fill: "#072116", border: "#34D39955", radius: 4 }, [
             ui.text("CHECK COMPLETE", { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.mint }),
           ])
-        : mode === "error" && blockedTask
-          ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
-          : null;
+        : mode === "error" && failedTask
+          ? ui.text("ERR_TASK_" + failedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
+          : mode === "error" && blockedTask
+            ? ui.text("BLK_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.amber })
+            : null;
 
     const objY0 = workY1 + 6;
     const objH = objectiveText.length > 64 ? 72 : 58;

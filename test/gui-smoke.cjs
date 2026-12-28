@@ -173,7 +173,7 @@ function findRefreshButton(tree) {
   assert.ok(doneShapes.some((s) => s.kind === "polygon" && s.fill === "#FDE68A"), "celebrating sparkle stars rendered");
   assert.ok(walk(treeDone, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // COMPLETED").length === 1, "completed hub eyebrow");
 
-  // 3. Error state.
+  // 3. Blocked (no active workers) state — truthful copy, never calls blocked "FAILED".
   snapshot = {
     ...snapshot,
     board: { ...snapshot.board, status: "active" },
@@ -185,7 +185,30 @@ function findRefreshButton(tree) {
   const treeError = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
   assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "error").length, 1, "error status pill");
   assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "Reconnect").length, 1, "Reconnect primary text present");
-  assert.ok(walk(treeError, (n) => n.kind === "text" && textOf(n) === "ERR_TASK_15").length === 1, "error badge shows task");
+  assert.ok(walk(treeError, (n) => n.kind === "text" && textOf(n) === "BLK_TASK_15").length === 1, "blocked badge shows BLK_TASK_15");
+  assert.equal(walk(treeError, (n) => n.kind === "text" && /FAILED/.test(textOf(n))).length, 0, "blocked task must not say FAILED");
+
+  // 3b. Active board with retired/killed workers and blocked tasks stays running (not error).
+  const freshAt = Date.now() - 30 * 1000;
+  snapshot = {
+    ...snapshot,
+    board: { ...snapshot.board, status: "running", objective: "Active merge train" },
+    members: [
+      { name: "coordinator", role: "coordinator", state: "working", lastActiveAt: freshAt },
+      { name: "old-worker", role: "worker", state: "killed", lastActiveAt: freshAt - 600000 },
+      { name: "new-worker", role: "worker", state: "working", lastActiveAt: freshAt },
+    ],
+    tasks: [
+      { seq: 4, label: "Replaced worker task", status: "blocked" },
+      { seq: 12, label: "Active task", status: "assigned" },
+    ],
+  };
+  findRefreshButton(treeError).props.onPress();
+  await wait(60);
+  const treeActiveWithKilled = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
+  assert.equal(walk(treeActiveWithKilled, (n) => n.kind === "text" && textOf(n) === "running").length, 1, "active board with killed/blocked renders running");
+  assert.ok(walk(treeActiveWithKilled, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow despite killed worker");
+  assert.equal(walk(treeActiveWithKilled, (n) => n.kind === "text" && /FAILED/.test(textOf(n))).length, 0, "active board never shows FAILED");
 
   // 4. Idle / hibernating (no board) still renders the crew with sleeping blobs.
   snapshot = { board: null, empty: true, members: [], posts: [], tasks: [], claims: [], graph: [], boardUrl: "" };
