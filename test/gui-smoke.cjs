@@ -1,6 +1,6 @@
-// Smoke test for the native Psychoscript panel (gui/init.js).
-// Stubs @opencode/plugin and @opencode/ui, drives one poll + render cycle,
-// then posts a new board message and checks the hive graph animates.
+// Smoke test for the native Blobs AMOLED Psychoscript panel (gui/init.js).
+// Stubs @opencode/plugin and @opencode/ui, drives poll + render cycles for
+// working / completed / error / idle states, and verifies the embedded web view toggle.
 "use strict";
 
 const assert = require("node:assert/strict");
@@ -22,7 +22,7 @@ const fakeUi = {
   loader: (props) => node("loader", props),
   canvas: (props, children) => {
     calls.canvas.push(props);
-    return node("canvas", props, children);
+    return node("canvas", props, children || []);
   },
   embed: (props) => node("embed", props),
   divider: (props) => node("divider", props),
@@ -48,6 +48,10 @@ function walk(n, pred, out) {
   return out;
 }
 
+function textOf(n) {
+  return (n.children || []).map((c) => (typeof c === "string" ? c : "")).join("");
+}
+
 const baseMembers = [
   { name: "coordinator", role: "coordinator", state: "working", activity: "planning" },
   { name: "alice", role: "worker", state: "working" },
@@ -70,13 +74,12 @@ let refreshCount = 0;
 let spec = null;
 
 let embedState = { status: "ready", loading: false, url: "http://127.0.0.1:6199/" };
-let embedClosed = 0;
 const EmbedsMock = {
   Available: () => true,
   CreateAsync: async () => "embed-42",
   State: () => embedState,
   Navigate() {},
-  Close() { embedClosed += 1; },
+  Close() {},
   PostMessage() {},
   Changed: { Connect() {} },
 };
@@ -114,89 +117,90 @@ function wait(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+function findRefreshButton(tree) {
+  return walk(tree, (n) => n.kind === "button" && n.props.key === "sb-amo-refresh-btn")[0];
+}
+
 (async () => {
   await wait(60); // initial poll
-  const loadingTree = spec.render({ reducedMotion: false }); // triggers embed creation
-  const loadingText = walk(loadingTree, (n) => n.kind === "text" && String(n.children && n.children[0]).includes("Loading Swarm Board"));
-  assert.equal(loadingText.length, 1, "loading state shown while embed starts");
-  await wait(20);
-  const embedTree = spec.render({ reducedMotion: false });
-  const embedded = walk(embedTree, (n) => n.kind === "embed");
-  assert.equal(embedded.length, 1, "Colony-style embedded board view rendered");
-  assert.equal(embedded[0].props.embed, "embed-42", "embed id wired");
-  assert.ok(walk(embedTree, (n) => n.kind === "button" && n.props.key === "swarm-view-toggle").length === 1, "Web/Native toggle present");
 
-  // Switch to native fallback view for the rest of the assertions.
-  const toggle = walk(embedTree, (n) => n.kind === "button" && n.props.key === "swarm-view-toggle")[0];
-  toggle.props.onPress();
-  const tree1 = spec.render({ reducedMotion: false });
-  const canvases1 = walk(tree1, (n) => n.kind === "canvas");
-  assert.equal(canvases1.length, 1, "one hive canvas rendered");
-  assert.deepEqual(canvases1[0].props.viewBox, [450, 300], "viewBox is [width, height] per opencode.d.ts");
-  const shapes1 = canvases1[0].props.shapes;
-  assert.ok(Array.isArray(shapes1) && shapes1.length > 20, "canvas has backdrop, honeycomb, nectar cells, bees, and graph shapes");
-  assert.ok(shapes1[0].kind === "rect" && shapes1[0].gradient && shapes1[0].gradient.kind === "radial", "cozy beeswax gradient backdrop rect rendered");
-  const combPath = shapes1.find((s) => s.kind === "path" && !Array.isArray(s.dash) && typeof s.d === "string" && s.d.length > 200);
-  assert.ok(combPath && combPath.stroke && !combPath.fill, "honeycomb uses stroke not fill");
+  // 1. Default native Blobs AMOLED panel (working).
+  const treeWorking = spec.render({ reducedMotion: false });
+  const canvases = walk(treeWorking, (n) => n.kind === "canvas");
+  assert.equal(canvases.length, 1, "one blob canvas rendered");
+  assert.deepEqual(canvases[0].props.viewBox, [450, 230], "blob canvas viewBox is [width, height]");
+  const shapes = canvases[0].props.shapes;
+  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has glow, hub, and slime blobs");
+  assert.ok(shapes.some((s) => s.kind === "rect" && Array.isArray(s.dash)), "dashed work hub frame rendered");
+  assert.ok(shapes.some((s) => s.kind === "path" && typeof s.d === "string" && s.d.includes("C")), "slime blob path rendered");
+  assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
+  assert.equal(canvases[0].children.length, 1, "work hub overlay copy is a child of the canvas");
+  const titles = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Swarm Board");
+  assert.equal(titles.length, 1, "single Swarm Board title (no duplicate header)");
+  const statuses = walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running");
+  assert.equal(statuses.length, 1, "running status pill rendered");
+  assert.ok(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow");
+  assert.equal(walk(treeWorking, (n) => n.kind === "button" && n.props.key === "sb-amo-web-btn").length, 1, "Web toggle present");
 
-  const polys = shapes1.filter((s) => s.kind === "polygon");
-  assert.ok(polys.length >= 60, "outer comb + ring cells + queen cell + bees rendered (polys=" + polys.length + ")");
-  const gradients = shapes1.filter((s) => s.gradient && s.gradient.kind === "radial");
-  assert.ok(gradients.length >= 12, "honey gradients applied to cells and bees (gradients=" + gradients.length + ")");
-  const dashed = shapes1.filter((s) => s.kind === "path" && Array.isArray(s.dash));
-  assert.equal(dashed.length, 1, "one animated mention edge");
-  assert.ok(typeof dashed[0].strokeWidth === "number" && dashed[0].width === undefined, "dashed path uses strokeWidth");
-  assert.ok(dashed[0].dashOffset < 0, "dashOffset is negative (flowing)");
-
-  // New post arrives -> pulse + fluttering bee on second render.
+  // 2. Completed state.
   snapshot = {
     ...snapshot,
-    posts: [
-      ...snapshot.posts,
-      { boardSeq: 2, authorName: "alice", mentions: ["bob"], kind: "handoff", body: "@bob verify the graph", createdAt: 1750000001000 },
-    ],
-    graph: [
-      ...snapshot.graph,
-      { from: "alice", to: "bob", count: 1 },
-    ],
+    board: { ...snapshot.board, status: "completed" },
+    members: snapshot.members.map((m) => ({ ...m, state: "done" })),
+    tasks: [{ seq: 1, label: "Build graph", status: "done" }],
   };
-  const btn = walk(tree1, (n) => n.kind === "button" && n.props.key === "sb-refresh")[0];
-  assert.ok(btn, "refresh button present");
-  btn.props.onPress();
+  findRefreshButton(treeWorking).props.onPress();
   await wait(60);
+  const treeDone = spec.render({ reducedMotion: false });
+  assert.equal(walk(treeDone, (n) => n.kind === "text" && textOf(n) === "completed").length, 1, "completed status pill");
+  const doneShapes = walk(treeDone, (n) => n.kind === "canvas")[0].props.shapes;
+  assert.ok(doneShapes.some((s) => s.kind === "polygon" && s.fill === "#FDE68A"), "celebrating sparkle stars rendered");
+  assert.ok(walk(treeDone, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // COMPLETED").length === 1, "completed hub eyebrow");
 
-  calls.canvas.length = 0;
-  const tree2 = spec.render({ reducedMotion: false });
-  const canvases2 = walk(tree2, (n) => n.kind === "canvas");
-  assert.equal(canvases2.length, 1);
-  const shapes2 = canvases2[0].props.shapes;
-  const dashed2 = shapes2.filter((s) => s.kind === "path" && Array.isArray(s.dash));
-  assert.equal(dashed2.length, 2, "two animated mention edges after second post");
-  const brightEdge = dashed2.some((s) => s.stroke === "#E3B564");
-  assert.ok(brightEdge, "pulse highlights the fresh edge");
-  const halos = shapes2.filter((s) => s.kind === "circle" && s.stroke === "#E3B564");
-  assert.equal(halos.length, 1, "pulse halo on the new author node");
-  const wingPolys = shapes2.filter((s) => s.kind === "polygon" && s.gradient && s.gradient.kind === "linear");
-  assert.ok(wingPolys.length >= 6, "bees with translucent wing gradients rendered (wings=" + wingPolys.length + ")");
+  // 3. Error state.
+  snapshot = {
+    ...snapshot,
+    board: { ...snapshot.board, status: "active" },
+    members: snapshot.members.map((m, i) => ({ ...m, state: i === 1 ? "killed" : "waiting" })),
+    tasks: [{ seq: 15, label: "Patch application", status: "blocked" }],
+  };
+  findRefreshButton(treeDone).props.onPress();
+  await wait(60);
+  const treeError = spec.render({ reducedMotion: false });
+  assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "error").length, 1, "error status pill");
+  assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "Reconnect").length, 0, "Reconnect is a button not duplicate text");
+  assert.equal(walk(treeError, (n) => n.kind === "button" && n.props.text === "Reconnect").length, 1, "Reconnect primary button present");
+  assert.ok(walk(treeError, (n) => n.kind === "text" && textOf(n) === "ERR_TASK_15").length === 1, "error badge shows task");
 
-  // Reduced motion: no dashes animation (dashOffset 0).
-  const tree3 = spec.render({ reducedMotion: true });
-  const shapes3 = walk(tree3, (n) => n.kind === "canvas")[0].props.shapes;
-  const d3 = shapes3.filter((s) => s.kind === "path" && Array.isArray(s.dash));
-  assert.ok(d3.every((s) => s.dashOffset === 0), "reduced motion freezes dashes");
-
-  // Empty/idle board still renders the living cozy hive diorama.
+  // 4. Idle / hibernating (no board) still renders the crew with sleeping blobs.
   snapshot = { board: null, empty: true, members: [], posts: [], tasks: [], claims: [], graph: [], boardUrl: "" };
-  btn.props.onPress();
+  findRefreshButton(treeError).props.onPress();
   await wait(60);
   const treeIdle = spec.render({ reducedMotion: false });
-  const idleCanvases = walk(treeIdle, (n) => n.kind === "canvas" && n.props.key === "sb-hive-idle-canvas");
-  assert.equal(idleCanvases.length, 1, "idle hive diorama canvas rendered when no board");
-  assert.deepEqual(idleCanvases[0].props.viewBox, [450, 300], "idle canvas viewBox is [width, height]");
-  assert.ok(idleCanvases[0].props.shapes.length > 60, "idle hive has backdrop, comb cells, queen, and ambient bees");
+  assert.equal(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "idle").length, 1, "idle status pill");
+  const idleCanvas = walk(treeIdle, (n) => n.kind === "canvas")[0];
+  assert.ok(idleCanvas && idleCanvas.props.shapes.length > 60, "idle crew canvas rendered");
+  assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
+
+  // 5. Reduced motion freezes dashOffset.
+  const treeReduced = spec.render({ reducedMotion: true });
+  const reducedShapes = walk(treeReduced, (n) => n.kind === "canvas")[0].props.shapes;
+  const dashed = reducedShapes.filter((s) => s.kind === "rect" && Array.isArray(s.dash));
+  assert.ok(dashed.every((s) => s.dashOffset === 0), "reduced motion freezes dash animation");
+
+  // 6. Web toggle switches to the embedded Colony board view.
+  const webBtn = walk(treeReduced, (n) => n.kind === "button" && n.props.key === "sb-amo-web-btn")[0];
+  assert.ok(webBtn, "web toggle exists");
+  webBtn.props.onPress();
+  spec.render({ reducedMotion: false }); // triggers ensureEmbed creation
+  await wait(30);
+  const embedTree = spec.render({ reducedMotion: false });
+  const embedded = walk(embedTree, (n) => n.kind === "embed");
+  assert.equal(embedded.length, 1, "Colony-style embedded board view rendered after switching to Web");
+  assert.equal(embedded[0].props.embed, "embed-42", "embed id wired");
 
   assert.ok(refreshCount >= 2, "contrib.Refresh called after polls");
-  console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes1.length + "/" + shapes2.length);
+  console.log("GUI_SMOKE_OK canvases=" + calls.canvas.length + " shapes=" + shapes.length + "/" + doneShapes.length);
   process.exit(0);
 })().catch((err) => {
   console.error(err);
