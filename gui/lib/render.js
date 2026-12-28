@@ -1,9 +1,10 @@
 const ui = require("@opencode/ui");
 const { AMO, BLOB_STYLE } = require("./constants.js");
 const { blobAlpha, roleTitle, roleInitials, toneFor, fmtTime } = require("./util.js");
+const { logoAnim, titleBarBgShapes, statusPingShapes } = require("./titlebar.js");
 
 function createRenderSections(deps) {
-  const { panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged, triggerWake } = deps;
+  const { panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged, triggerWake, Images, ensureLogoImage, ensureWordmarkImage } = deps;
 
   function buildWorkHub(R) {
     const hubSub =
@@ -508,7 +509,111 @@ function createRenderSections(deps) {
     );
   }
 
-  return { buildWorkHub, buildObjective, buildMembers, buildTasks, buildPosts, buildFooter, buildChrome };
+  function buildHeader(R) {
+  const headerBorder =
+    R.mode === "error"
+      ? blobAlpha(AMO.red, 0.6)
+      : R.mode === "idle"
+        ? blobAlpha(AMO.amber, 0.4)
+        : blobAlpha(AMO.emerald, 0.5);
+  const pillColor = R.mode === "error" ? AMO.red : R.mode === "idle" ? AMO.amber : AMO.emerald;
+  const pillBorder =
+    R.mode === "error" ? blobAlpha(AMO.red, 0.7) : R.mode === "idle" ? blobAlpha(AMO.amber, 0.6) : pillColor;
+  const pillFill = R.mode === "error" ? "#0A0A0AE6" : "#000000D9";
+  const logoImage = ensureLogoImage();
+  if (logoImage && Images && typeof Images.State === "function") {
+    try { Images.State(logoImage); } catch { /* ignore */ }
+  }
+  const wordmarkImage = ensureWordmarkImage();
+  if (wordmarkImage && Images && typeof Images.State === "function") {
+    try { Images.State(wordmarkImage); } catch { /* ignore */ }
+  }
+  const titleNode = wordmarkImage
+    ? ui.image({ key: "sb-amo-title-img", image: wordmarkImage, w: 57, h: 16, fit: "contain" })
+    : ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF" });
+  const logoNode = logoImage
+    ? ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover" })
+    : ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover" });
+  const logoA = logoAnim(R.mode, R.tSec);
+  const header = ui.box(
+    {
+      key: "sb-amo-head",
+      w: "full",
+      h: 44,
+      radius: 8,
+      clip: true,
+      fill: R.mode === "idle" ? "#09060E" : "#000000",
+      border: headerBorder,
+    },
+    [
+      ui.canvas({
+        key: "sb-amo-head-bg",
+        w: "full",
+        h: "full",
+        pin: { left: 0, top: 0, right: 0, bottom: 0 },
+        viewBox: [400, 44],
+        shapes: titleBarBgShapes(R.mode, R.tSec),
+        role: "presentation",
+      }),
+      ui.row(
+        {
+          key: "sb-amo-head-fg",
+          w: "full",
+          h: "full",
+          pin: { left: 0, top: 0, right: 0, bottom: 0 },
+          px: 12,
+          gap: 10,
+          align: "center",
+        },
+        [
+          ui.box(
+            {
+              key: "sb-amo-logo-frame",
+              w: 28,
+              h: 28,
+              align: "center",
+              justify: "center",
+              offset: { x: logoA.x, y: logoA.y },
+              scale: logoA.scale,
+              rotate: logoA.rotate,
+            },
+            [
+              logoNode,
+            ],
+          ),
+          titleNode,
+          ui.spacer({ key: "sb-amo-title-spacer", grow: 1 }),
+          ui.row(
+            {
+              key: "sb-amo-status-pill",
+              gap: 8,
+              align: "center",
+              px: 10,
+              py: 4,
+              fill: pillFill,
+              border: pillBorder,
+              radius: 6,
+            },
+            [
+              ui.canvas({
+                key: "sb-amo-status-ping",
+                w: 16,
+                h: 16,
+                viewBox: [16, 16],
+                shapes: statusPingShapes(pillColor, R.mode, R.tSec),
+                role: "presentation",
+              }),
+              ui.text(R.cfg.status, { key: "sb-amo-status-text", size: 11, weight: 600, color: pillColor, mono: true }),
+            ],
+          ),
+        ],
+      ),
+    ],
+  );
+    return header;
+  }
+
+  return { buildHeader, buildWorkHub, buildObjective, buildMembers, buildTasks, buildPosts, buildFooter, buildChrome };
 }
 
 module.exports = { createRenderSections };
