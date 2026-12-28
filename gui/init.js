@@ -9,6 +9,7 @@ const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
 const ANIM_INTERVAL_MS = 16;
+const PANEL_ANIM_INTERVAL_MS = 50;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
 
@@ -81,6 +82,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let infoError = null;
   let pollTimer = null;
   let animTimer = null;
+  let globalTimer = null;
   let disposed = false;
   let contrib = null;
   let reducedMotion = false;
@@ -1708,7 +1710,7 @@ module.exports = plugin.defineWindow((ctx) => {
             activity: String(m.activity || ""),
           }))
         : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "" }));
-    return base.slice(0, 7).map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
+    return base.slice(0, 24).map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
   }
 
   function blobCounts(roster, mode) {
@@ -1805,7 +1807,18 @@ module.exports = plugin.defineWindow((ctx) => {
     const shapes = [];
     const animate = !reducedMotion && !paused;
     const sec = animate ? now / 1000 : 0;
+    const pointerActive = blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1600;
     roster.forEach((b, idx) => {
+      b.reading = false;
+      if (pointerActive) {
+        const d = Math.hypot(b.x - blobPhysics.pointer.x, b.y - blobPhysics.pointer.y);
+        if (d < 90) {
+          b.reading = true;
+          b.awake = true;
+          b.vx *= 0.55;
+          b.vy *= 0.55;
+        }
+      }
       // Sidebar-local copies are drawn by the Swarm Board panel; global overlay draws the rest.
       if (b.x < sidebarLeft + 18) pushBlobShape(shapes, b, idx, sec, animate, now);
     });
@@ -1867,10 +1880,15 @@ module.exports = plugin.defineWindow((ctx) => {
     blobPhysics.entities.forEach((e, i) => {
       const blob = roster[i];
       const isWorking = blob && (blob.state === "working" || blob.state === "done");
-      const home = blobHome(i);
-      const baseEdgeX = Math.max(minX + 16, Math.min(maxX - 16, home[0] + Math.sin(e.wanderPhase * 0.9) * 90));
-      const baseY = home[1];
-      const targetY = Math.max(minY + 12, Math.min(maxY - 12, baseY + Math.cos(e.wanderPhase * 0.7) * 55));
+      const resting = Math.sin(e.wanderPhase * 0.16 + i * 2.1) > 0.62;
+      const chatRight = Math.max(180, globalW - PANEL_W - 36);
+      const roamX = globalW * (0.5 + Math.sin(e.wanderPhase * 0.22 + i * 1.3) * 0.43);
+      const restX = chatRight * (0.45 + 0.18 * Math.sin(i * 1.9));
+      const baseEdgeX = Math.max(minX + 16, Math.min(maxX - 16, resting ? restX : roamX));
+      const baseY = resting
+        ? Math.max(minY + 12, globalH - 150 - (i % 3) * 22)
+        : globalH * (0.52 + Math.cos(e.wanderPhase * 0.19 + i * 1.7) * 0.31);
+      const targetY = Math.max(minY + 12, Math.min(maxY - 12, baseY + Math.cos(e.wanderPhase * 0.7) * 35));
       const inwardDir = 0;
       const elapsed = now - e.stateStartTime;
 
@@ -2028,7 +2046,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : blobHome(idx);
     const depthScale = Number.isFinite(blob.depthScale) ? blob.depthScale : 1;
     const sq = Number.isFinite(blob.squeeze) ? blob.squeeze : 0;
-    const scale = (idx === 6 ? 1.12 : 1.2) * depthScale;
+    const scale = (idx === 6 ? 0.92 : 0.98) * depthScale;
     const bounceOffset = Number.isFinite(blob.bounceOffset) ? blob.bounceOffset : 0;
 
     let dx = 0;
@@ -2056,6 +2074,13 @@ module.exports = plugin.defineWindow((ctx) => {
     const sy = Math.max(0.45, scale * (1 + sq * 0.78) * (1 + stretch * 0.44));
 
     shapes.push({ kind: "polygon", points: canvasEllipse(cx, cy + 24 * scale, 18 * scale, 4.4 * scale, 12), fill: "#000000AA" });
+    if (blob.reading) {
+      const bx = cx + 24 * scale;
+      const by = cy - 28 * scale;
+      shapes.push({ kind: "circle", center: [bx - 8 * scale, by + 4 * scale], radius: 3.2 * scale, fill: "#F3F4F6" });
+      shapes.push({ kind: "circle", center: [bx, by], radius: 4.4 * scale, fill: "#F3F4F6" });
+      shapes.push({ kind: "circle", center: [bx + 8 * scale, by + 4 * scale], radius: 3.2 * scale, fill: "#F3F4F6" });
+    }
 
     if (blob.state === "working" || awake) {
       const pulse = animate ? 0.5 + 0.5 * Math.sin(sec * 4 + idx) : 0.5;
@@ -3055,6 +3080,31 @@ module.exports = plugin.defineWindow((ctx) => {
               viewBox: [built.w, built.h],
               shapes: built.shapes,
               role: "presentation",
+              onPointerMove: (ev) => {
+                if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
+                blobPhysics.pointer.x = ev.nx * globalW;
+                blobPhysics.pointer.y = ev.ny * globalH;
+                blobPhysics.pointer.at = Date.now();
+                blobPhysics.pointer.inside = true;
+              },
+              onPointerDown: (ev) => {
+                if (!ev || typeof ev.nx !== "number" || typeof ev.ny !== "number") return;
+                const px = ev.nx * globalW;
+                const py = ev.ny * globalH;
+                let best = -1;
+                let bestDist = 70;
+                blobPhysics.entities.forEach((e, i) => {
+                  const d = Math.hypot(e.x - px, e.y - py);
+                  if (d < bestDist) {
+                    bestDist = d;
+                    best = i;
+                  }
+                });
+                if (best >= 0) {
+                  triggerWake(best);
+                  notifyPanelChanged();
+                }
+              },
             });
           } catch {
             return null;
@@ -3098,7 +3148,15 @@ module.exports = plugin.defineWindow((ctx) => {
     animTick += 1;
     try {
       if (typeof contrib.Refresh === "function") contrib.Refresh();
-      if (globalContrib && typeof globalContrib.Refresh === "function") globalContrib.Refresh();
+    } catch {
+      // ignore refresh errors
+    }
+  }, PANEL_ANIM_INTERVAL_MS);
+  globalTimer = setInterval(() => {
+    if (disposed || !globalContrib) return;
+    if (!animateNeeded()) return;
+    try {
+      if (typeof globalContrib.Refresh === "function") globalContrib.Refresh();
     } catch {
       // ignore refresh errors
     }
@@ -3119,8 +3177,10 @@ module.exports = plugin.defineWindow((ctx) => {
       }
       if (pollTimer) clearInterval(pollTimer);
       if (animTimer) clearInterval(animTimer);
+      if (globalTimer) clearInterval(globalTimer);
       pollTimer = null;
       animTimer = null;
+      globalTimer = null;
     });
   } catch {
     // Disposing signal optional
