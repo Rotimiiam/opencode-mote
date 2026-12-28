@@ -3351,7 +3351,6 @@ module.exports = plugin.defineWindow((ctx) => {
                 h: 28,
                 radius: 8,
                 fill: "#000000",
-                border: logoBorder,
                 clip: true,
                 align: "center",
                 justify: "center",
