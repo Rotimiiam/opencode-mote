@@ -1517,8 +1517,10 @@ module.exports = plugin.defineWindow((ctx) => {
     card: "#0A0A0A",
     card2: "#0A0A0A",
     btn: "#111111",
-    line: "#1F1F1F",
-    line2: "#262626",
+    line: "#27313D",
+    line2: "#2E3946",
+    steelA: "#11161D",
+    steelB: "#080A0D",
     text: "#F3F4F6",
     dim: "#9CA3AF",
     muted: "#6B7280",
@@ -2290,9 +2292,10 @@ module.exports = plugin.defineWindow((ctx) => {
         gap: 2,
         pad: 6,
         px: 8,
-        fill: AMO.card,
+        gradient: [AMO.steelA, AMO.steelB],
+        angle: 180,
         border: highlight ? blobAlpha(highlight, 0.55) : AMO.line,
-        radius: 3,
+        radius: 4,
         grow: 1,
         minW: 0,
       },
@@ -2305,7 +2308,15 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function amoCard(key, children, extra) {
     const e = extra || {};
-    const props = { key, gap: 6, pad: 8, fill: AMO.card, border: AMO.line, ...e };
+    const props = {
+      key,
+      gap: 6,
+      pad: 8,
+      gradient: [AMO.steelA, AMO.steelB],
+      angle: 180,
+      border: AMO.line,
+      ...e,
+    };
     if (!e.corners) props.radius = e.radius != null ? e.radius : 11;
     else delete props.radius;
     return ui.col(props, children);
@@ -2345,9 +2356,10 @@ module.exports = plugin.defineWindow((ctx) => {
         pad: 2,
         px: 6,
         py: 2,
-        fill: AMO.btn,
+        gradient: [AMO.steelA, AMO.steelB],
+        angle: 180,
         border: AMO.line2,
-        radius: 3,
+        radius: 4,
         onPress,
         ...(extra || {}),
       },
@@ -2473,11 +2485,11 @@ module.exports = plugin.defineWindow((ctx) => {
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
 
-    const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center" }, [
+    const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center", px: 8, py: 6, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 8 }, [
       ui.canvas({ key: "sb-amo-logo", w: 20, h: 20, viewBox: [20, 20], shapes: logoShapes(AMO.amber), role: "presentation" }),
       ui.text("Swarm Board", { key: "sb-amo-title", size: 19, weight: 650, color: "#FFFFFF", grow: 1 }),
       ui.row(
-        { key: "sb-amo-status-pill", gap: 5, align: "center", px: 8, py: 2, fill: AMO.card, border: cfg.pillBorder, radius: 6 },
+        { key: "sb-amo-status-pill", gap: 5, align: "center", px: 8, py: 2, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: cfg.pillBorder, radius: 6 },
         [
           ui.box(
             { key: "sb-amo-status-ring", w: 10, h: 10, radius: 5, border: blobAlpha(cfg.color, 0.55), align: "center", justify: "center" },
@@ -2508,7 +2520,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const bubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
     const bubbleRow = bubble
       ? ui.row({ key: "sb-amo-bubble", w: "full", justify: "center" }, [
-          ui.row({ key: "sb-amo-bubble-pill", gap: 4, align: "center", px: 8, py: 3, fill: AMO.card, border: AMO.line2, radius: 12 }, [
+          ui.row({ key: "sb-amo-bubble-pill", gap: 4, align: "center", px: 8, py: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line2, radius: 12 }, [
             ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
             ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
           ]),
@@ -2537,9 +2549,10 @@ module.exports = plugin.defineWindow((ctx) => {
         h: 86,
         align: "center",
         justify: "center",
-        fill: AMO.bg,
+        gradient: [AMO.steelA, AMO.steelB],
+        angle: 180,
         border: blobAlpha(cfg.color, 0.45),
-        radius: 8,
+        radius: 10,
       },
       [
         ui.col({ key: "sb-amo-hub-center-inner", gap: 2, align: "center", justify: "center" }, [
@@ -2615,7 +2628,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const compactChips = roster.map((b) => {
       const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
       return ui.row(
-        { key: "sb-amo-member-" + b.name, gap: 5, align: "center", pad: 3, px: 7, fill: AMO.card, border: AMO.line, radius: 4 },
+        { key: "sb-amo-member-" + b.name, gap: 5, align: "center", pad: 3, px: 7, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 },
         [
           ui.box(
             { key: "sb-amo-member-avatar-" + b.name, w: 20, h: 20, radius: 3, fill: st.base, align: "center", justify: "center" },
@@ -2630,14 +2643,14 @@ module.exports = plugin.defineWindow((ctx) => {
     const memberDetail = membersExpanded
       ? roster.map((b) => {
           const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-          return ui.row({ key: "sb-amo-member-detail-" + b.name, w: "full", gap: 6, align: "center", pad: 5, px: 8, fill: AMO.card, border: AMO.line }, [
+          return ui.row({ key: "sb-amo-member-detail-" + b.name, w: "full", gap: 6, align: "center", pad: 5, px: 8, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 }, [
             ui.box({ key: "sb-amo-md-avatar-" + b.name, w: 24, h: 24, radius: 4, fill: st.base, align: "center", justify: "center" }, [
               ui.text(roleInitials(b.role), { key: "sb-amo-md-initials-" + b.name, size: 9, weight: 750, color: "#000000" }),
             ]),
             ui.col({ key: "sb-amo-md-info-" + b.name, gap: 0, grow: 1, minW: 0 }, [
               ui.row({ key: "sb-amo-md-top-" + b.name, gap: 5, align: "center" }, [
                 ui.text(roleTitle(b.role), { key: "sb-amo-md-role-" + b.name, size: 12, weight: 650, color: "#FFFFFF", grow: 1 }),
-                ui.row({ key: "sb-amo-md-state-pill-" + b.name, gap: 4, align: "center", pad: 1, px: 5, fill: AMO.card, border: blobAlpha(st.base, 0.35), radius: 3 }, [
+                ui.row({ key: "sb-amo-md-state-pill-" + b.name, gap: 4, align: "center", pad: 1, px: 5, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: blobAlpha(st.base, 0.35), radius: 4 }, [
                   ui.box({ key: "sb-amo-md-state-dot-" + b.name, w: 5, h: 5, radius: 3, fill: st.base }),
                   ui.text(String(b.state).toLowerCase(), { key: "sb-amo-md-state-" + b.name, size: 9, weight: 650, color: st.base }),
                 ]),
@@ -2653,7 +2666,7 @@ module.exports = plugin.defineWindow((ctx) => {
         })
       : [];
 
-    const membersBody = membersExpanded ? memberDetail : [ui.box({ key: "sb-amo-member-box", w: "full", pad: 6, fill: AMO.bg, border: AMO.line, radius: 3 }, [
+    const membersBody = membersExpanded ? memberDetail : [ui.box({ key: "sb-amo-member-box", w: "full", pad: 6, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, radius: 5 }, [
       ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips),
     ])];
 
@@ -2684,7 +2697,9 @@ module.exports = plugin.defineWindow((ctx) => {
           align: "center",
           pad: 4,
           px: 7,
-          fill: AMO.card,
+          gradient: [AMO.steelA, AMO.steelB],
+          angle: 180,
+          radius: 5,
           border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line,
         },
         [
@@ -2699,7 +2714,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const st = String(t.status || "").toLowerCase();
       const isBlocked = ["blocked", "failed", "error"].includes(st);
       const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
-      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, fill: AMO.card, border: blobAlpha(tone, 0.35), radius: 4 }, [
+      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: blobAlpha(tone, 0.35), radius: 4 }, [
         ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
         ui.text(String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
       ]);
@@ -2707,7 +2722,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const tasksBody = tasksExpanded
       ? [...(taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])]
-      : [ui.box({ key: "sb-amo-tasks-box", w: "full", pad: 6, fill: AMO.bg, border: AMO.line, radius: 3 }, [
+      : [ui.box({ key: "sb-amo-tasks-box", w: "full", pad: 6, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, radius: 5 }, [
           ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
         ])];
 
@@ -2724,7 +2739,7 @@ module.exports = plugin.defineWindow((ctx) => {
           }, { px: 4, py: 1 }),
         ]),
         ...(tasksExpanded
-          ? [ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, fill: AMO.btn, border: AMO.line }, [
+          ? [ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line }, [
               ui.box({ key: "sb-amo-task-fill", w: progressPct + "%", h: 4, radius: 2, fill: mode === "error" ? AMO.red : mode === "completed" ? AMO.mint : AMO.emerald }),
             ])]
           : []),
@@ -2739,7 +2754,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const kind = String(p.kind || "").toLowerCase();
       const tone = kind === "done" || kind === "verdict" ? AMO.mint : kind === "alert" ? AMO.red : AMO.amber;
       const stamp = fmtTime(p.createdAt);
-      return ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", pad: 5, px: 7, fill: AMO.bg, border: AMO.line }, [
+      return ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", pad: 5, px: 7, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 }, [
         ui.box({ key: "sb-amo-post-seq-badge-" + p.boardSeq, px: 5, py: 1, fill: blobAlpha(tone, 0.15), border: blobAlpha(tone, 0.35), radius: 3 }, [
           ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
         ]),
@@ -2758,7 +2773,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text("RECENT POSTS", { key: "sb-amo-posts-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
           mode === "error" ? ui.text("error log", { key: "sb-amo-posts-meta", size: 9, color: AMO.red }) : null,
         ]),
-        ...(postRows.length ? postRows : [ui.box({ key: "sb-amo-posts-empty-box", w: "full", pad: 8, fill: AMO.bg, border: AMO.line, align: "center" }, [
+        ...(postRows.length ? postRows : [ui.box({ key: "sb-amo-posts-empty-box", w: "full", pad: 8, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, align: "center", radius: 5 }, [
           ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
         ])]),
       ],
@@ -2786,7 +2801,7 @@ module.exports = plugin.defineWindow((ctx) => {
     };
 
     const footerActions = ui.row({ key: "sb-amo-actions", w: "full", gap: 6, align: "center" }, [
-      ui.row({ key: "sb-amo-primary-btn", gap: 5, align: "center", justify: "center", pad: 5, px: 10, fill: mode === "error" ? AMO.red : AMO.amber, radius: 4, grow: 1, onPress: primaryPress }, [
+      ui.row({ key: "sb-amo-primary-btn", gap: 5, align: "center", justify: "center", pad: 5, px: 10, gradient: mode === "error" ? ["#F45B5B", "#B91C1C"] : ["#F8B84A", "#D68A12"], angle: 180, border: mode === "error" ? "#FF8A8A" : "#FFD480", radius: 5, grow: 1, onPress: primaryPress }, [
         ui.text(cfg.primary, { key: "sb-amo-primary-text", size: 12, weight: 750, color: "#000000" }),
       ]),
       smallDarkBtn("sb-amo-refresh-btn", "Refresh", resetRefresh, { pad: 5, px: 10, radius: 4, py: 5 }),
