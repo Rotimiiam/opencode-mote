@@ -2274,6 +2274,39 @@ module.exports = plugin.defineWindow((ctx) => {
       });
     }
 
+    // Dot-gradient field: subtle halftone dots that light up around blobs (alive panels).
+    const cols = 12;
+    const rows = 14;
+    for (let gy = 0; gy < rows; gy++) {
+      for (let gx = 0; gx < cols; gx++) {
+        const dx = ((gx + 0.5) / cols) * PANEL_W;
+        const dy = ((gy + 0.5) / rows) * PANEL_H;
+        let near = 0;
+        let dotColor = cfg.color;
+        roster.forEach((b) => {
+          if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
+          const d = Math.hypot(b.x - dx, b.y - dy);
+          if (d < 130) {
+            const p = 1 - d / 130;
+            if (p > near) {
+              near = p;
+              const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+              dotColor = st.base;
+            }
+          }
+        });
+        const twinkle = animate ? 0.5 + 0.5 * Math.sin(sec * 1.8 + gx * 0.9 + gy * 0.7) : 0.5;
+        const alpha = 0.03 + near * 0.22 * twinkle;
+        const r = 1.1 + near * 1.9;
+        front.push({
+          kind: "circle",
+          center: [Number(dx.toFixed(1)), Number(dy.toFixed(1))],
+          radius: Number(r.toFixed(2)),
+          fill: blobAlpha(dotColor, alpha),
+        });
+      }
+    }
+
     roster.forEach((blob, idx) => {
       const target = blob.behind ? back : front;
       pushBlobShape(target, blob, idx, sec, animate, now);
@@ -2367,6 +2400,20 @@ module.exports = plugin.defineWindow((ctx) => {
     );
   }
 
+  function mixHex(a, b, t) {
+    const ca = String(a || "#000000").replace("#", "");
+    const cb = String(b || "#000000").replace("#", "");
+    const pa = ca.length >= 6 ? ca.slice(0, 6) : "000000";
+    const pb = cb.length >= 6 ? cb.slice(0, 6) : "000000";
+    const k = Math.max(0, Math.min(1, t));
+    const out = [0, 1, 2].map((i) => {
+      const va = parseInt(pa.slice(i * 2, i * 2 + 2), 16) || 0;
+      const vb = parseInt(pb.slice(i * 2, i * 2 + 2), 16) || 0;
+      return Math.round(va + (vb - va) * k).toString(16).padStart(2, "0");
+    });
+    return "#" + out.join("").toUpperCase();
+  }
+
   function panelGlow(y0, y1, roster, mode) {
     const f = PANEL_H / 820;
     const ry0 = y0 * f;
@@ -2394,10 +2441,10 @@ module.exports = plugin.defineWindow((ctx) => {
           const cyMid = (ry0 + ry1) / 2;
           const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (ry1 - ry0) / 2)));
           const nx = b.x < PANEL_W / 2 ? -1 : 1;
-          ox = -nx * 7.5 * prox;
-          oy = -ny * 5.0 * prox;
-          rot = nx * 1.1 * prox;
-          const bow = 14 * Math.min(1, prox);
+          ox = -nx * 10 * prox;
+          oy = -ny * 7 * prox;
+          rot = nx * 2.0 * prox;
+          const bow = 28 * Math.min(1, prox);
           if (b.x < PANEL_W / 2) {
             leftBow = 4 + bow;
             rightBow = 4;
@@ -2410,10 +2457,15 @@ module.exports = plugin.defineWindow((ctx) => {
     });
     const active = best > 0.03;
     return {
-      border: active ? blobAlpha(color, 0.35 + best * 0.55) : undefined,
+      border: active ? blobAlpha(color, 0.45 + best * 0.5) : undefined,
+      outline: active ? blobAlpha(color, 0.35) : undefined,
+      outlineWidth: active ? 1.5 : undefined,
+      gradient: active
+        ? [mixHex(AMO.steelA, color, 0.22 * best), mixHex(AMO.steelB, color, 0.08 * best)]
+        : undefined,
       fill: AMO.card,
       offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: active ? 1 + 0.04 * best : 1,
+      scale: active ? 1 + 0.055 * best : 1,
       rotate: active ? Number(rot.toFixed(2)) : 0,
       corners: active
         ? [Number(leftBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(leftBow.toFixed(1))]
@@ -2583,6 +2635,9 @@ module.exports = plugin.defineWindow((ctx) => {
       scale: workGlow.scale,
       rotate: workGlow.rotate,
       corners: workGlow.corners,
+      gradient: workGlow.gradient,
+      outline: workGlow.outline,
+      outlineWidth: workGlow.outlineWidth,
       gap: 5,
       pad: 7,
     });
@@ -2620,6 +2675,9 @@ module.exports = plugin.defineWindow((ctx) => {
         scale: objGlow.scale,
         rotate: objGlow.rotate,
         corners: objGlow.corners,
+        gradient: objGlow.gradient,
+        outline: objGlow.outline,
+        outlineWidth: objGlow.outlineWidth,
         gap: 4,
       },
     );
@@ -2681,7 +2739,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }, { px: 4, py: 1 }),
       ]),
       ...membersBody,
-    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, corners: memGlow.corners, pad: 8, gap: 5 });
+    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, corners: memGlow.corners, gradient: memGlow.gradient, outline: memGlow.outline, outlineWidth: memGlow.outlineWidth, pad: 8, gap: 5 });
 
     // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
@@ -2745,7 +2803,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : []),
         ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, corners: taskGlow.corners, gap: 5, pad: 8 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, corners: taskGlow.corners, gradient: taskGlow.gradient, outline: taskGlow.outline, outlineWidth: taskGlow.outlineWidth, gap: 5, pad: 8 },
     );
 
     // Recent posts (last 3).
@@ -2777,7 +2835,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
         ])]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, corners: postGlow.corners, gap: 5, pad: 8 },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, corners: postGlow.corners, gradient: postGlow.gradient, outline: postGlow.outline, outlineWidth: postGlow.outlineWidth, gap: 5, pad: 8 },
     );
 
     const resetRefresh = () => {
