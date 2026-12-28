@@ -8,8 +8,10 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const ANIM_INTERVAL_MS = 120;
-const PANEL_ANIM_INTERVAL_MS = 250;
+const BOOST_ANIM_MS = 33;
+const BOOST_DURATION_MS = 12000;
+const ACTIVE_ANIM_MS = 160;
+const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
 
@@ -90,7 +92,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let infoError = null;
   let pollTimer = null;
   let animTimer = null;
-  let globalTimer = null;
+  let boostUntil = 0;
   let disposed = false;
   let contrib = null;
   let reducedMotion = false;
@@ -1550,13 +1552,13 @@ module.exports = plugin.defineWindow((ctx) => {
   let PANEL_W = 480;
   let PANEL_H = 820;
   const BLOB_FRACTIONS = [
-    [0.74, 0.22],
-    [0.88, 0.48],
-    [0.18, 0.28],
-    [0.42, 0.72],
-    [0.30, 0.56],
-    [0.62, 0.84],
-    [0.86, 0.82],
+    [0.78, 0.14],
+    [0.90, 0.86],
+    [0.10, 0.88],
+    [0.20, 0.14],
+    [0.74, 0.56],
+    [0.32, 0.80],
+    [0.60, 0.92],
   ];
 
   function blobHome(index) {
@@ -1772,6 +1774,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function triggerWake(index) {
+    boostAnimation();
     const e = blobPhysics.entities[index];
     if (!e) return;
     const now = Date.now();
@@ -1789,6 +1792,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function triggerAllBlobs() {
+    boostAnimation(16000);
     const now = Date.now();
     blobPhysics.entities.forEach((e) => {
       e.vx += (Math.random() - 0.5) * 240;
@@ -1894,6 +1898,24 @@ module.exports = plugin.defineWindow((ctx) => {
     blobPhysics.entities.forEach((e, i) => {
       const blob = roster[i];
       const isWorking = blob && (blob.state === "working" || blob.state === "done");
+      const sleepingBlob = !isWorking && now >= e.awakeUntil;
+      if (sleepingBlob && blob) {
+        e.vx = 0;
+        e.vy = 0;
+        e.squeeze = animate ? e.squeeze + (0.22 - e.squeeze) * 0.2 : 0.22;
+        e.bounceOffset = 0;
+        blob.x = e.x;
+        blob.y = e.y;
+        blob.squeeze = e.squeeze;
+        blob.depthScale = e.depthScale;
+        blob.hopBoost = 0;
+        blob.elasticWave = 0;
+        blob.bounceOffset = 0;
+        blob.behind = e.depthState === "BEHIND" || e.depthState === "ENTERING";
+        blob.awake = false;
+        blob.depthState = e.depthState;
+        return;
+      }
       const resting = Math.sin(e.wanderPhase * 0.16 + i * 2.1) > 0.62;
       const chatRight = Math.max(180, globalW - PANEL_W - 36);
       const roamX = globalW * (0.5 + Math.sin(e.wanderPhase * 0.22 + i * 1.3) * 0.43);
@@ -2055,6 +2077,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function pushBlobShape(shapes, blob, idx, sec, animate, now) {
     const awake = !!blob.awake;
+    animate = animate && (awake || blob.state === "working" || blob.state === "done" || blob.state === "error");
     let st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
     if (awake && st.eyes === "closed") st = { ...st, eyes: "open" };
     const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : blobHome(idx);
@@ -2950,6 +2973,7 @@ module.exports = plugin.defineWindow((ctx) => {
     mobile: { title: "Swarm Board", order: 50, kind: "tab", cached: true },
     enabled: () => sidebarShow(),
     onFocus: () => {
+      boostAnimation(5000);
       poll();
     },
     render(view, props) {
@@ -3210,6 +3234,7 @@ module.exports = plugin.defineWindow((ctx) => {
                     blobPhysics.pointer.y = h.y;
                     blobPhysics.pointer.at = Date.now();
                     blobPhysics.pointer.inside = true;
+                    triggerWake(h.idx);
                     notifyPanelChanged();
                   }
                 },
@@ -3252,25 +3277,55 @@ module.exports = plugin.defineWindow((ctx) => {
 
   poll();
   pollTimer = setInterval(poll, POLL_INTERVAL_MS);
-  animTimer = setInterval(() => {
-    if (disposed || !contrib) return;
-    if (!animateNeeded()) return;
-    animTick += 1;
+
+  function boostAnimation(ms) {
+    if (reducedMotion || paused) return;
+    const now = Date.now();
+    boostUntil = Math.max(boostUntil, now + (ms || BOOST_DURATION_MS));
+    scheduleAnimation(0);
+  }
+
+  function currentAnimDelay() {
+    if (reducedMotion || paused) return 5000;
+    if (Date.now() < boostUntil) return BOOST_ANIM_MS;
     try {
-      if (typeof contrib.Refresh === "function") contrib.Refresh();
+      const mode = blobModeFromSnapshot((info && info.snapshot) || null);
+      if (mode === "working" || mode === "completed" || mode === "error") return ACTIVE_ANIM_MS;
     } catch {
-      // ignore refresh errors
+      // fall through
     }
-  }, PANEL_ANIM_INTERVAL_MS);
-  globalTimer = setInterval(() => {
-    if (disposed || !globalContrib) return;
-    if (!animateNeeded()) return;
+    return IDLE_SLEEP_MS;
+  }
+
+  function refreshAnimated() {
     try {
-      if (typeof globalContrib.Refresh === "function") globalContrib.Refresh();
+      if (contrib && typeof contrib.Refresh === "function") contrib.Refresh();
+      if (globalContrib && typeof globalContrib.Refresh === "function") globalContrib.Refresh();
     } catch {
-      // ignore refresh errors
+      // ignore
     }
-  }, ANIM_INTERVAL_MS);
+  }
+
+  function scheduleAnimation(delay) {
+    if (disposed) return;
+    if (animTimer) clearTimeout(animTimer);
+    const ms = delay != null ? delay : currentAnimDelay();
+    animTimer = setTimeout(() => {
+      animTimer = null;
+      if (disposed) return;
+      const now = Date.now();
+      if (now >= boostUntil && currentAnimDelay() === IDLE_SLEEP_MS) {
+        // Wake just one blob gently once every 20 minutes.
+        const n = blobPhysics.entities.length;
+        if (n > 0) triggerWake(Math.floor(Math.random() * n));
+      }
+      animTick += 1;
+      refreshAnimated();
+      scheduleAnimation();
+    }, ms);
+  }
+
+  scheduleAnimation(800);
 
   try {
     ctx.Disposing.Connect(() => {
@@ -3286,11 +3341,9 @@ module.exports = plugin.defineWindow((ctx) => {
         embedId = null;
       }
       if (pollTimer) clearInterval(pollTimer);
-      if (animTimer) clearInterval(animTimer);
-      if (globalTimer) clearInterval(globalTimer);
+      if (animTimer) clearTimeout(animTimer);
       pollTimer = null;
       animTimer = null;
-      globalTimer = null;
     });
   } catch {
     // Disposing signal optional
