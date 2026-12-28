@@ -10,7 +10,8 @@ const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
 const BOOST_ANIM_MS = 66;
 const BOOST_DURATION_MS = 5000;
-const ACTIVE_ANIM_MS = 160;
+const ACTIVE_ANIM_MS = 50;
+const STALE_WORKING_MS = 5 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
@@ -1685,8 +1686,17 @@ module.exports = plugin.defineWindow((ctx) => {
     return "#" + base + (n < 1 / 255 ? "00" : Math.round(n * 255).toString(16).padStart(2, "0"));
   }
 
-  function blobModeFromSnapshot(snap) {
+  function isMemberStaleWorking(m, now) {
+    if (!m) return false;
+    const r = String(m.state || "").toLowerCase();
+    if (r !== "working") return false;
+    const ts = Number(m.lastActiveAt || 0);
+    return ts > 0 && now - ts > STALE_WORKING_MS;
+  }
+
+  function blobModeFromSnapshot(snap, now) {
     if (!snap || !snap.board) return "idle";
+    const t = typeof now === "number" ? now : Date.now();
     const board = snap.board;
     const members = Array.isArray(snap.members) ? snap.members : [];
     const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
@@ -1697,9 +1707,11 @@ module.exports = plugin.defineWindow((ctx) => {
       tasks.some((t) => ["blocked", "failed", "error"].includes(String(t && t.status).toLowerCase()));
     if (anyError) return "error";
     const done = tasks.filter((t) => String(t && t.status).toLowerCase() === "done").length;
-    const working = members.some((m) => String(m && m.state).toLowerCase() === "working");
-    if (status === "completed" || (tasks.length > 0 && done === tasks.length && !working)) return "completed";
-    if (!working && tasks.length === 0 && members.length === 0 && (snap.posts || []).length === 0) return "idle";
+    const activeWorking = members.some(
+      (m) => String(m && m.state).toLowerCase() === "working" && !isMemberStaleWorking(m, t),
+    );
+    if (status === "completed" || (tasks.length > 0 && done === tasks.length && !activeWorking)) return "completed";
+    if (!activeWorking) return "idle";
     return "working";
   }
 
@@ -1720,16 +1732,21 @@ module.exports = plugin.defineWindow((ctx) => {
     return "waiting";
   }
 
-  function buildBlobRoster(snap, mode) {
+  function buildBlobRoster(snap, mode, now) {
+    const t = typeof now === "number" ? now : Date.now();
     const members = snap && Array.isArray(snap.members) ? snap.members.filter(Boolean) : [];
     const base =
       members.length > 0
         ? members.map((m, i) => ({
             name: String(m.name || "worker" + (i + 1)),
             role: String(m.role || "worker"),
-            rawState: String(m.state || "waiting"),
+            rawState: isMemberStaleWorking(m, t)
+              ? mode === "idle"
+                ? "idle"
+                : "waiting"
+              : String(m.state || "waiting"),
             modelId: String(m.modelId || ""),
-            activity: String(m.activity || ""),
+            activity: isMemberStaleWorking(m, t) ? "" : String(m.activity || ""),
           }))
         : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "" }));
     return base.slice(0, 24).map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
@@ -1824,8 +1841,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function buildGlobalOverlayShapes(now) {
     const snap = info && info.snapshot;
-    const mode = blobModeFromSnapshot(snap);
-    const roster = buildBlobRoster(snap, mode);
+    const mode = blobModeFromSnapshot(snap, now);
+    const roster = buildBlobRoster(snap, mode, now);
     syncAndStepBlobs(roster, now);
     const sidebarLeft = Math.max(0, globalW - PANEL_W);
     const shapes = [];
@@ -2825,9 +2842,9 @@ module.exports = plugin.defineWindow((ctx) => {
     const snap = info && info.snapshot;
     const board = (snap && snap.board) || (info && info.board) || null;
     const hasBoard = !!(snap && snap.board && !snap.empty);
-    const mode = blobModeFromSnapshot(snap);
+    const mode = blobModeFromSnapshot(snap, now);
     const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
-    const roster = buildBlobRoster(snap, mode);
+    const roster = buildBlobRoster(snap, mode, now);
     syncAndStepBlobs(roster, now);
     const sidebarLeft = Math.max(0, globalW - PANEL_W);
     const panelRoster = roster
@@ -2889,7 +2906,7 @@ module.exports = plugin.defineWindow((ctx) => {
         : mode === "error"
           ? "halted // task failed"
           : mode === "idle"
-            ? (lastRpcDiag ? "idle · " + lastRpcDiag : "standby // idle")
+            ? (!hasBoard && lastRpcDiag ? "idle · " + lastRpcDiag : "standby // idle")
             : "active // " + workingCount + " working";
 
     const rawBubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
@@ -3708,8 +3725,8 @@ module.exports = plugin.defineWindow((ctx) => {
     if (reducedMotion || paused) return 5000;
     if (Date.now() < boostUntil) return BOOST_ANIM_MS;
     try {
-      const mode = blobModeFromSnapshot((info && info.snapshot) || null);
-      if (mode === "working" || mode === "completed" || mode === "error") return ACTIVE_ANIM_MS;
+      const mode = blobModeFromSnapshot((info && info.snapshot) || null, Date.now());
+      if (mode === "working") return ACTIVE_ANIM_MS;
     } catch {
       // fall through
     }

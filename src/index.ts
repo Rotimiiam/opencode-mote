@@ -105,7 +105,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
           const { board } = manager.ensureBoard(ctx.sessionID);
           const model =
             args.providerID && args.modelID ? { providerID: args.providerID, modelID: args.modelID } : undefined;
-          const { member, post } = await manager.spawnWorker({
+          const { member, post, task } = await manager.spawnWorker({
             boardId: board.id,
             coordinatorSessionId: board.coordinatorSessionId,
             name: args.name,
@@ -123,6 +123,12 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
                 sessionId: member.sessionId,
                 state: member.state,
                 workspaceDir: member.workspaceDir,
+              },
+              task: {
+                seq: task.seq,
+                label: task.label,
+                assignee: task.assigneeName,
+                status: task.status,
               },
               briefPostSeq: post.boardSeq,
               url: boardUrl,
@@ -697,7 +703,7 @@ async function setupV2(ctx: any) {
       }
       case "swarm_add": {
         const { board } = manager.ensureBoard(sessionId);
-        const { member, post } = await manager.spawnWorker({
+        const { member, post, task } = await manager.spawnWorker({
           boardId: board.id,
           coordinatorSessionId: board.coordinatorSessionId,
           name: input.name,
@@ -711,7 +717,12 @@ async function setupV2(ctx: any) {
               : undefined,
         });
         return JSON.stringify(
-          { member: { name: member.name, role: member.role, sessionId: member.sessionId, state: member.state }, briefPostSeq: post.boardSeq, url: boardUrl },
+          {
+            member: { name: member.name, role: member.role, sessionId: member.sessionId, state: member.state },
+            task: { seq: task.seq, label: task.label, assignee: task.assigneeName, status: task.status },
+            briefPostSeq: post.boardSeq,
+            url: boardUrl,
+          },
           null,
           2,
         );

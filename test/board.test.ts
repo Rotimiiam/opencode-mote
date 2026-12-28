@@ -272,3 +272,41 @@ test("manager: ensureBoard posts a start brief exactly once", () => {
     store.close();
   }
 });
+
+test("manager: spawnWorker creates an assigned task and killWorker marks it blocked", async () => {
+  const store = new BoardStore(":memory:");
+  let seq = 1;
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: `ses_w_${seq++}` } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Tasks Demo", "Build board");
+    const { task } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "alpha",
+      role: "fixer",
+      brief: "Fix the broken task counter\nAdditional details on line two.",
+    });
+
+    assert.equal(task.seq, 1);
+    assert.equal(task.label, "Fix the broken task counter");
+    assert.equal(task.assigneeName, "alpha");
+    assert.equal(task.status, "assigned");
+
+    let snap = store.getSnapshot(board.id, 10);
+    assert.equal(snap?.tasks.length, 1);
+
+    await mgr.killWorker(board.id, "alpha");
+    snap = store.getSnapshot(board.id, 10);
+    assert.equal(snap?.tasks[0].status, "blocked");
+  } finally {
+    store.close();
+  }
+});

@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { BoardStore } from "./store.js";
-import { Board, BoardPost, Member, ModelRef, PostKind, SwarmBoardConfig, WorkspaceMode } from "./types.js";
+import { Board, BoardPost, BoardTask, Member, ModelRef, PostKind, SwarmBoardConfig, WorkspaceMode } from "./types.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -100,7 +100,7 @@ export class SwarmManager {
     }
   }
 
-  async spawnWorker(input: SpawnWorkerInput): Promise<{ member: Member; post: BoardPost }> {
+  async spawnWorker(input: SpawnWorkerInput): Promise<{ member: Member; post: BoardPost; task: BoardTask }> {
     const workspaceMode: WorkspaceMode = input.workspaceMode ?? "inherit";
     let workspaceDir = this.worktree;
 
@@ -145,8 +145,16 @@ export class SwarmManager {
       body: `@${input.name} (${input.role}): ${input.brief}`,
     });
 
+    const firstLine = (input.brief || "")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .find((l) => l.length > 0);
+    const rawLabel = firstLine || `${input.name} (${input.role})`;
+    const taskLabel = rawLabel.length > 80 ? rawLabel.slice(0, 77).trimEnd() + "..." : rawLabel;
+    const task = this.store.createTask(input.boardId, taskLabel, input.name);
+
     await this.wakeMember(member, post, true);
-    return { member, post };
+    return { member, post, task };
   }
 
   async postAndNotify(input: {
@@ -200,6 +208,16 @@ export class SwarmManager {
     }
 
     this.store.updateMemberState(boardId, name, "killed", { activity: null });
+    for (const t of this.store.listTasks(boardId)) {
+      if (t.assigneeName === name && (t.status === "open" || t.status === "assigned")) {
+        this.store.updateTask({
+          boardId,
+          seq: t.seq,
+          status: "blocked",
+          actorRole: "coordinator",
+        });
+      }
+    }
     this.store.createPost({
       boardId,
       authorName: "coordinator",

@@ -196,6 +196,32 @@ function findRefreshButton(tree) {
   assert.ok(shapesOf(treeIdle).length > 20, "idle crew canvas rendered");
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
+  // 4b. Board whose "working" members are stale (>5m old) settles to idle instead of fake-working.
+  const staleAt = Date.now() - 10 * 60 * 1000;
+  snapshot = {
+    board: { id: "stale-board", title: "Old Hive", objective: "Old work", status: "running" },
+    members: [
+      { name: "coordinator", role: "coordinator", state: "working", lastActiveAt: staleAt },
+      { name: "alice", role: "worker", state: "working", lastActiveAt: staleAt },
+    ],
+    posts: [{ boardSeq: 1, authorName: "coordinator", kind: "brief", body: "old" }],
+    tasks: [],
+    claims: [],
+    graph: [],
+    boardUrl: "",
+  };
+  findRefreshButton(treeIdle).props.onPress();
+  await wait(60);
+  const treeStale = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
+  assert.equal(walk(treeStale, (n) => n.kind === "text" && textOf(n) === "idle").length, 1, "stale working board renders idle");
+  assert.ok(walk(treeStale, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "stale working board hibernates");
+
+  // Reset to empty idle before hit-target click check.
+  snapshot = { board: null, empty: true, members: [], posts: [], tasks: [], claims: [], graph: [], boardUrl: "" };
+  findRefreshButton(treeStale).props.onPress();
+  await wait(60);
+  spec.render({ reducedMotion: false }, { width: 400, height: 760 });
+
   // 5. Blob hit target wakes a blob and shows a speech bubble.
   const idleHits = walk(treeIdle, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
   assert.ok(idleHits.length >= 1, "idle blob hit targets present");
