@@ -830,6 +830,13 @@ async function setupV2(ctx: any) {
   const runTool = async (name: string, input: any, tctx: any): Promise<string> => {
     const sessionId = String(tctx?.sessionID ?? tctx?.sessionId ?? input?.sessionID ?? "");
     if (!sessionId) throw new Error(`Tool ${name} requires a sessionID in context.`);
+    if (name !== "swarm_start") {
+      try {
+        manager.onToolActivity(sessionId, name);
+      } catch {
+        // best-effort heartbeat
+      }
+    }
     switch (name) {
       case "swarm_start": {
         const { board, tasks } = manager.ensureBoard(sessionId, input?.title, input?.objective, {

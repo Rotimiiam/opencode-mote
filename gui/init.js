@@ -11,7 +11,7 @@ const POLL_INTERVAL_MS = 2000;
 const BOOST_ANIM_MS = 66;
 const BOOST_DURATION_MS = 5000;
 const ACTIVE_ANIM_MS = 50;
-const STALE_WORKING_MS = 5 * 60 * 1000;
+const STALE_WORKING_MS = 20 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
 const BEE_RUN_MS = 1150;
@@ -2888,6 +2888,7 @@ module.exports = plugin.defineWindow((ctx) => {
       .filter((b) => b.x > -70 && b.x < PANEL_W + 70);
 
     const posts = snap && Array.isArray(snap.posts) ? snap.posts : [];
+    const postCount = snap && typeof snap.postCount === "number" ? snap.postCount : posts.length;
     const tasks = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
     const claims = snap && Array.isArray(snap.claims) ? snap.claims : [];
     const members = snap && Array.isArray(snap.members) ? snap.members : [];
@@ -2925,7 +2926,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
     const statDefs = [
       ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, mode === "idle" ? AMO.amber : undefined, "outline-pair"],
-      ["sb-amo-stat-posts", "POSTS", posts.length, undefined, undefined, "speech-bubble"],
+      ["sb-amo-stat-posts", "POSTS", postCount, undefined, undefined, "speech-bubble"],
       ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined, "circle-check"],
       ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined, "flag"],
     ];

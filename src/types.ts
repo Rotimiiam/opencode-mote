@@ -91,6 +91,7 @@ export interface BoardSnapshot {
   board: Board;
   members: Member[];
   posts: BoardPost[];
+  postCount?: number;
   claims: Claim[];
   tasks: BoardTask[];
   graph: MentionEdge[];

@@ -224,6 +224,11 @@ export class SwarmManager {
       kind: input.kind,
       channel: input.channel,
     });
+    if (member.state !== "killed") {
+      this.store.updateMemberState(board.id, member.name, "working", {
+        activity: `posted #${post.boardSeq} (${post.kind})`,
+      });
+    }
 
     const woken: string[] = [];
     const skipped: string[] = [];
@@ -358,6 +363,9 @@ export class SwarmManager {
           `Workspace: ${member.workspaceDir ?? this.worktree}`,
           `Use board_post / board_read / board_claim / board_task to coordinate with peers and the coordinator.`,
           `Post routine progress with kind="progress" (or notify=false) so you don't queue interruptions.`,
+          ...(member.role === "reviewer" || member.role === "verifier"
+            ? [`After verifying work, call board_task(action="update", seq=<n>, status="done") so the board tracks completed tasks.`]
+            : [`When your work is ready for verification, mention @reviewer with the task seq so they can close it via board_task.`]),
           ...(spannerHint ? [spannerHint] : []),
           `When finished or blocked, post a summary (kind="done" or "alert") mentioning @coordinator and stop (you will sleep at zero tokens until @mentioned again).`,
           ``,

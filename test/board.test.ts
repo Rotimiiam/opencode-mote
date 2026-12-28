@@ -571,3 +571,27 @@ test("spannercg: detects repoId without throwing when unconfigured", () => {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("store: getSnapshot returns newest posts within byte cap and exact postCount", () => {
+  const store = new BoardStore(":memory:");
+  try {
+    const board = store.getOrCreateBoard("ses_big", "Large Board");
+    const bigBody = "x".repeat(4000);
+    for (let i = 1; i <= 20; i++) {
+      store.createPost({
+        boardId: board.id,
+        authorName: "coordinator",
+        kind: "progress",
+        body: `post-${i} ${bigBody}`,
+      });
+    }
+    const snap = store.getSnapshot(board.id, 50);
+    assert.ok(snap);
+    assert.equal(snap.postCount, 20, "exact total post count preserved");
+    assert.ok(snap.posts.length < 20, "byte cap trimmed oldest posts");
+    assert.equal(snap.posts[snap.posts.length - 1].boardSeq, 20, "newest post always included");
+    assert.ok(snap.posts[0].boardSeq < snap.posts[snap.posts.length - 1].boardSeq, "ordered ascending");
+  } finally {
+    store.close();
+  }
+});

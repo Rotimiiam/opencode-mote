@@ -219,8 +219,8 @@ function findRefreshButton(tree) {
   assert.ok(shapesOf(treeIdle).length > 20, "idle crew canvas rendered");
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
-  // 4b. Board whose "working" members are stale (>5m old) settles to idle instead of fake-working.
-  const staleAt = Date.now() - 10 * 60 * 1000;
+  // 4b. Board whose "working" members are stale (>20m old) settles to idle instead of fake-working.
+  const staleAt = Date.now() - 25 * 60 * 1000;
   snapshot = {
     board: { id: "stale-board", title: "Old Hive", objective: "Old work", status: "running" },
     members: [

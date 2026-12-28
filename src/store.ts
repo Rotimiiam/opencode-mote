@@ -610,15 +610,42 @@ export class BoardStore {
     });
   }
 
+  readLatestPosts(boardId: string, limit = 50, maxBytes = MAX_READ_BYTES): { posts: BoardPost[]; total: number; truncated: boolean } {
+    const safeLimit = Math.min(Math.max(limit, 1), 200);
+    const safeMaxBytes = Math.min(maxBytes, MAX_READ_BYTES);
+    const totalRow = this.db
+      .prepare("SELECT COUNT(*) as c FROM board_posts WHERE board_id = ?")
+      .get(boardId) as { c: number };
+    const total = Number(totalRow?.c ?? 0);
+    const rows = this.db
+      .prepare("SELECT * FROM board_posts WHERE board_id = ? ORDER BY board_seq DESC LIMIT ?")
+      .all(boardId, safeLimit) as Record<string, any>[];
+
+    const newestFirst: BoardPost[] = [];
+    let usedBytes = 0;
+    let truncated = rows.length < total;
+    for (const r of rows) {
+      const p = this.mapPost(r);
+      const size = Buffer.byteLength(p.body, "utf8") + 128;
+      if (newestFirst.length > 0 && usedBytes + size > safeMaxBytes) {
+        truncated = true;
+        break;
+      }
+      usedBytes += size;
+      newestFirst.push(p);
+    }
+    return { posts: newestFirst.reverse(), total, truncated };
+  }
+
   getSnapshot(boardId: string, postLimit = 100): BoardSnapshot | null {
     const board = this.getBoard(boardId);
     if (!board) return null;
     const members = this.listMembers(boardId);
-    const { posts } = this.readPosts({ boardId, limit: postLimit });
+    const { posts, total } = this.readLatestPosts(boardId, postLimit);
     const claims = this.listClaims(boardId);
     const tasks = this.listTasks(boardId);
     const graph = this.getMentionGraph(boardId);
-    return { board, members, posts, claims, tasks, graph };
+    return { board, members, posts, postCount: total, claims, tasks, graph };
   }
 
   private mapBoard(r: Record<string, any>): Board {
