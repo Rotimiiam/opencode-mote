@@ -2430,34 +2430,43 @@ module.exports = plugin.defineWindow((ctx) => {
     if (Math.abs(bend) < 0.15) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
     const minX = Math.min(xStart, xEnd);
     const maxX = Math.max(xStart, xEnd);
-    const half = Math.min(radius, (maxX - minX - 2) / 2);
-    if (half <= 2) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
-    const cx = Math.max(minX + half, Math.min(maxX - half, contactX));
-    const k = half * 0.48;
+    const span = maxX - minX;
+    if (span <= 4) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    const inset = Math.min(18, span * 0.18);
+    const cx = Math.max(minX + inset, Math.min(maxX - inset, contactX));
     const peakY = y + bend;
-    const p0 = cx - half;
-    const p2 = cx + half;
-    return "L " + p0.toFixed(2) + " " + y.toFixed(2) +
-      " C " + (p0 + k).toFixed(2) + " " + y.toFixed(2) + ", " + (cx - k).toFixed(2) + " " + peakY.toFixed(2) + ", " + cx.toFixed(2) + " " + peakY.toFixed(2) +
-      " C " + (cx + k).toFixed(2) + " " + peakY.toFixed(2) + ", " + (p2 - k).toFixed(2) + " " + y.toFixed(2) + ", " + p2.toFixed(2) + " " + y.toFixed(2) +
-      " L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    const dir = xEnd >= xStart ? 1 : -1;
+    const aSpan = Math.abs(cx - xStart);
+    const bSpan = Math.abs(xEnd - cx);
+    // Curve the ENTIRE edge (no straight L segments left underneath): two
+    // cubics from the start corner, up to the contact peak, and back to the
+    // end corner. Tangent stays horizontal at both corners and at the peak.
+    return "C " + (xStart + dir * aSpan * 0.3).toFixed(2) + " " + y.toFixed(2) +
+      ", " + (cx - dir * aSpan * 0.22).toFixed(2) + " " + peakY.toFixed(2) +
+      ", " + cx.toFixed(2) + " " + peakY.toFixed(2) +
+      " C " + (cx + dir * bSpan * 0.22).toFixed(2) + " " + peakY.toFixed(2) +
+      ", " + (xEnd - dir * bSpan * 0.3).toFixed(2) + " " + y.toFixed(2) +
+      ", " + xEnd.toFixed(2) + " " + y.toFixed(2);
   }
 
   function loserVerticalEdge(yStart, yEnd, x, contactY, bend, radius) {
     if (Math.abs(bend) < 0.15) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
     const minY = Math.min(yStart, yEnd);
     const maxY = Math.max(yStart, yEnd);
-    const half = Math.min(radius, (maxY - minY - 2) / 2);
-    if (half <= 2) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
-    const cy = Math.max(minY + half, Math.min(maxY - half, contactY));
-    const k = half * 0.48;
+    const span = maxY - minY;
+    if (span <= 4) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    const inset = Math.min(14, span * 0.18);
+    const cy = Math.max(minY + inset, Math.min(maxY - inset, contactY));
     const peakX = x + bend;
-    const p0 = cy - half;
-    const p2 = cy + half;
-    return "L " + x.toFixed(2) + " " + p0.toFixed(2) +
-      " C " + x.toFixed(2) + " " + (p0 + k).toFixed(2) + ", " + peakX.toFixed(2) + " " + (cy - k).toFixed(2) + ", " + peakX.toFixed(2) + " " + cy.toFixed(2) +
-      " C " + peakX.toFixed(2) + " " + (cy + k).toFixed(2) + ", " + x.toFixed(2) + " " + (p2 - k).toFixed(2) + ", " + x.toFixed(2) + " " + p2.toFixed(2) +
-      " L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    const dir = yEnd >= yStart ? 1 : -1;
+    const aSpan = Math.abs(cy - yStart);
+    const bSpan = Math.abs(yEnd - cy);
+    return "C " + x.toFixed(2) + " " + (yStart + dir * aSpan * 0.3).toFixed(2) +
+      ", " + peakX.toFixed(2) + " " + (cy - dir * aSpan * 0.22).toFixed(2) +
+      ", " + peakX.toFixed(2) + " " + cy.toFixed(2) +
+      " C " + peakX.toFixed(2) + " " + (cy + dir * bSpan * 0.22).toFixed(2) +
+      ", " + x.toFixed(2) + " " + (yEnd - dir * bSpan * 0.3).toFixed(2) +
+      ", " + x.toFixed(2) + " " + yEnd.toFixed(2);
   }
 
   function bentPanelPath(b, w, h) {
