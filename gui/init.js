@@ -2681,6 +2681,194 @@ module.exports = plugin.defineWindow((ctx) => {
     return shapes;
   }
 
+  function moteLogoShapes(mode, tSec) {
+    const s = [];
+    const phase = tSec || 0;
+    let dx = 0;
+    let dy = 0;
+    let sx = 1;
+    let sy = 1;
+    let base = AMO.amber;
+    let hi = "#FDE68A";
+    let glow = blobAlpha(AMO.amber, 0.35);
+
+    if (mode === "working") {
+      dy = Math.sin(phase * 2.6) * -1.4;
+      sx = 1 + Math.sin(phase * 2.6) * 0.05;
+      sy = 1 - Math.sin(phase * 2.6) * 0.05;
+      base = AMO.emerald;
+      hi = "#A7F3D0";
+      glow = blobAlpha(AMO.emerald, 0.35);
+    } else if (mode === "completed") {
+      dy = -Math.abs(Math.sin(phase * 3.4)) * 2.0;
+      sx = 1 + Math.cos(phase * 3.4) * 0.05;
+      sy = 1 - Math.cos(phase * 3.4) * 0.05;
+      base = AMO.emerald;
+      hi = "#FDE68A";
+      glow = blobAlpha(AMO.emerald, 0.42);
+    } else if (mode === "error") {
+      const step = Math.floor(phase * 12) % 8;
+      dx = [-1, 1, -1.2, 0.8, 0, -1, 1, 0][step] * 0.8;
+      dy = [0.6, -0.6, -0.8, 0.6, 0, 0.3, -0.5, 0][step] * 0.8;
+      base = AMO.red;
+      hi = "#FCA5A5";
+      glow = blobAlpha(AMO.red, 0.45);
+    } else {
+      dy = Math.sin(phase * 1.85) * -1.2;
+      sx = 1 + Math.sin(phase * 1.85) * 0.03;
+      sy = 1 - Math.sin(phase * 1.85) * 0.03;
+      base = AMO.amber;
+      hi = "#FDE68A";
+      glow = blobAlpha(AMO.amber, 0.32);
+    }
+
+    const cx = 14 + dx;
+    const cy = 14.5 + dy;
+    const rx = 8.4 * sx;
+    const ry = 7.8 * sy;
+    s.push({ kind: "polygon", points: canvasEllipse(cx, cy, rx * 1.38, ry * 1.38, 16), fill: glow });
+    s.push({ kind: "polygon", points: canvasEllipse(cx, cy, rx, ry, 18), fill: base });
+    s.push({ kind: "polygon", points: canvasEllipse(cx - rx * 0.28, cy - ry * 0.32, rx * 0.4, ry * 0.24, 12), fill: blobAlpha(hi, 0.65) });
+    if (mode === "error") {
+      s.push({ kind: "line", from: [cx - 4.2, cy - 1.6], to: [cx - 1.6, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
+      s.push({ kind: "line", from: [cx - 1.6, cy - 1.6], to: [cx - 4.2, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
+      s.push({ kind: "line", from: [cx + 1.6, cy - 1.6], to: [cx + 4.2, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
+      s.push({ kind: "line", from: [cx + 4.2, cy - 1.6], to: [cx + 1.6, cy + 1.0], color: "#1F0909", width: 1.5, cap: "round" });
+    } else if (mode === "idle") {
+      s.push({ kind: "line", from: [cx - 4.3, cy + 0.2], to: [cx - 1.5, cy + 0.2], color: "#1C1206", width: 1.5, cap: "round" });
+      s.push({ kind: "line", from: [cx + 1.5, cy + 0.2], to: [cx + 4.3, cy + 0.2], color: "#1C1206", width: 1.5, cap: "round" });
+      s.push({ kind: "circle", center: [cx - 5.2, cy + 2.4], radius: 1.4, fill: "#F472B666" });
+      s.push({ kind: "circle", center: [cx + 5.2, cy + 2.4], radius: 1.4, fill: "#F472B666" });
+    } else {
+      s.push({ kind: "circle", center: [cx - 2.9, cy - 0.3], radius: 1.35, fill: "#062116" });
+      s.push({ kind: "circle", center: [cx + 2.9, cy - 0.3], radius: 1.35, fill: "#062116" });
+      s.push({ kind: "circle", center: [cx - 3.3, cy - 0.8], radius: 0.48, fill: "#FFFFFF" });
+      s.push({ kind: "circle", center: [cx + 2.5, cy - 0.8], radius: 0.48, fill: "#FFFFFF" });
+      s.push({ kind: "circle", center: [cx - 5.1, cy + 2.2], radius: 1.35, fill: "#F9A8D477" });
+      s.push({ kind: "circle", center: [cx + 5.1, cy + 2.2], radius: 1.35, fill: "#F9A8D477" });
+    }
+    return s;
+  }
+
+  function titleBarBeam(shapes, xStart, width, h, skew, color) {
+    shapes.push({
+      kind: "polygon",
+      points: [
+        [xStart + skew, 0],
+        [xStart + width + skew, 0],
+        [xStart + width - skew, h],
+        [xStart - skew, h],
+      ],
+      fill: color,
+    });
+  }
+
+  function titleBarBgShapes(mode, tSec) {
+    const W = 400;
+    const H = 44;
+    const t = tSec || 0;
+    const s = [];
+    const baseBg = mode === "idle" ? "#09060E" : "#000000";
+    s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: baseBg });
+
+    if (mode === "idle") {
+      const x1 = W * (0.28 + Math.sin(t * 0.55) * 0.22);
+      const x2 = W * (0.72 - Math.sin(t * 0.48) * 0.22);
+      s.push({ kind: "polygon", points: canvasEllipse(x1, H * 0.52, 165, 38, 22), fill: blobAlpha(AMO.amber, 0.22) });
+      s.push({ kind: "polygon", points: canvasEllipse(x2, H * 0.48, 160, 36, 22), fill: blobAlpha(AMO.violet, 0.24) });
+      s.push({ kind: "polygon", points: canvasEllipse(x1 + 30, H * 0.5, 92, 24, 18), fill: blobAlpha(AMO.amber, 0.20) });
+      s.push({ kind: "polygon", points: canvasEllipse(x2 - 20, H * 0.5, 88, 22, 18), fill: blobAlpha(AMO.violet, 0.20) });
+      const sx = ((t * 58) % (W + 180)) - 90;
+      titleBarBeam(s, sx, 76, H, 14, blobAlpha(AMO.amber, 0.16));
+      const embers = [
+        [0.16, 0.0, AMO.amber, 2.2],
+        [0.38, 0.9, "#C4B5FD", 1.7],
+        [0.56, 1.7, "#FBBF24", 2.2],
+        [0.72, 2.4, AMO.amber, 1.7],
+        [0.86, 1.2, "#A78BFA", 2.1],
+      ];
+      embers.forEach(([xf, delay, col, r]) => {
+        const p = ((t * 0.34 + delay) % 1 + 1) % 1;
+        const alpha = p < 0.25 ? p / 0.25 : p > 0.75 ? (1 - p) / 0.25 : 1;
+        const ex = W * xf + p * 18;
+        const ey = H - 3 - p * 34;
+        s.push({ kind: "circle", center: [ex, ey], radius: r * (0.7 + p * 0.45), fill: blobAlpha(col, 0.85 * alpha) });
+      });
+    } else if (mode === "completed") {
+      const w1 = W * (0.3 + Math.sin(t * 0.85) * 0.22);
+      const w2 = W * (0.7 - Math.sin(t * 0.75) * 0.22);
+      s.push({ kind: "polygon", points: canvasEllipse(w1, H * 0.52, 175, 40, 22), fill: blobAlpha(AMO.emerald, 0.26) });
+      s.push({ kind: "polygon", points: canvasEllipse(w2, H * 0.48, 155, 34, 22), fill: blobAlpha(AMO.amber, 0.22) });
+      const b1 = ((t * 115) % (W + 220)) - 110;
+      const b2 = (((t + 1.4) * 90) % (W + 220)) - 110;
+      titleBarBeam(s, b1, 86, H, 16, blobAlpha(AMO.emerald, 0.24));
+      titleBarBeam(s, b2, 66, H, 16, blobAlpha(AMO.amber, 0.18));
+      const sparkles = [
+        [0.14, 0.0, AMO.emerald, 2.5],
+        [0.28, 0.45, AMO.amber, 2.0],
+        [0.48, 0.9, AMO.amber, 2.8],
+        [0.65, 1.35, AMO.emerald, 2.1],
+        [0.82, 1.75, AMO.emerald, 2.5],
+      ];
+      sparkles.forEach(([xf, delay, col, r]) => {
+        const p = ((t * 0.55 + delay) % 1 + 1) % 1;
+        const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
+        const sx = W * xf + Math.sin(t * 2 + delay * 5) * 5;
+        const sy = H - 3 - p * 36;
+        s.push({ kind: "polygon", points: starPoints(sx, sy, r * 1.4, r * 0.55), fill: blobAlpha(col, 0.9 * alpha) });
+      });
+    } else if (mode === "error") {
+      const pulse = 0.7 + 0.3 * Math.sin(t * 4.5);
+      const shift = Math.sin(t * 4.5) * 24;
+      s.push({ kind: "polygon", points: canvasEllipse(W * 0.18 + shift, H * 0.5, 150, 42, 22), fill: blobAlpha(AMO.red, 0.30 * pulse) });
+      s.push({ kind: "polygon", points: canvasEllipse(W * 0.82 - shift, H * 0.5, 145, 40, 22), fill: blobAlpha(AMO.amber, 0.22 * pulse) });
+      const scan = ((t * 175) % (W + 180)) - 90;
+      titleBarBeam(s, scan, 110, H, 14, blobAlpha(AMO.red, 0.18));
+      const flash = Math.floor(t * 9) % 17 === 0;
+      if (flash) {
+        s.push({ kind: "rect", x: 0, y: 0, w: W, h: H, fill: blobAlpha(AMO.red, 0.12) });
+      }
+    } else {
+      // running / working
+      const w1 = W * (0.28 + Math.sin(t * 1.1) * 0.24);
+      const w2 = W * (0.72 - Math.cos(t * 0.9) * 0.22);
+      s.push({ kind: "polygon", points: canvasEllipse(w1, H * 0.5, 175, 40, 22), fill: blobAlpha(AMO.emerald, 0.28) });
+      s.push({ kind: "polygon", points: canvasEllipse(w2, H * 0.52, 160, 36, 22), fill: blobAlpha(AMO.amber, 0.22) });
+      for (let gx = 20; gx < W; gx += 28) {
+        s.push({ kind: "line", from: [gx, 0], to: [gx, H], color: "#10B98114", width: 1 });
+      }
+      s.push({ kind: "line", from: [0, H * 0.5], to: [W, H * 0.5], color: "#10B98118", width: 1 });
+      const b1 = ((t * 135) % (W + 240)) - 120;
+      const b2 = (((t + 1.15) * 95) % (W + 240)) - 120;
+      titleBarBeam(s, b1, 92, H, 16, blobAlpha(AMO.emerald, 0.28));
+      titleBarBeam(s, b2, 74, H, 16, blobAlpha(AMO.amber, 0.22));
+      const pts = [
+        [0.24, 0.0, AMO.emerald, 2.2],
+        [0.42, 0.55, AMO.amber, 1.7],
+        [0.58, 1.05, AMO.emerald, 2.2],
+        [0.71, 1.45, AMO.amber, 1.7],
+      ];
+      pts.forEach(([xf, delay, col, r]) => {
+        const p = ((t * 0.62 + delay) % 1 + 1) % 1;
+        const alpha = p < 0.2 ? p / 0.2 : p > 0.75 ? (1 - p) / 0.25 : 1;
+        const px = W * xf;
+        const py = H * 0.75 - p * 26;
+        s.push({ kind: "circle", center: [px, py], radius: r, fill: blobAlpha(col, 0.9 * alpha) });
+      });
+    }
+    return s;
+  }
+
+  function statusPingShapes(color, tSec, speed) {
+    const p = (((tSec || 0) * (speed || 0.9)) % 1 + 1) % 1;
+    const outerR = 3 + p * 3.6;
+    const alpha = Math.max(0, (1 - p) * 0.85);
+    return [
+      { kind: "circle", center: [7, 7], radius: outerR, fill: blobAlpha(color, alpha * 0.55) },
+      { kind: "circle", center: [7, 7], radius: 3.1, fill: color },
+    ];
+  }
+
   function smallDarkBtn(key, label, onPress, extra) {
     return ui.row(
       {
@@ -2880,29 +3068,101 @@ module.exports = plugin.defineWindow((ctx) => {
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
 
-    const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center", py: 2 }, [
-      ui.canvas({ key: "sb-amo-logo", w: 20, h: 20, viewBox: [20, 20], shapes: logoShapes(AMO.amber), role: "presentation" }),
-      ui.text("Mote", { key: "sb-amo-title", size: 19, weight: 700, color: "#FFFFFF", grow: 1 }),
-      ui.row(
-        { key: "sb-amo-status-pill", gap: 6, align: "center", px: 9, py: 3, fill: cfg.pillBg || "#0A0A0A", border: cfg.pillBorder, radius: 6 },
-        [
-          ui.box(
-            {
-              key: "sb-amo-status-ring",
-              w: 11,
-              h: 11,
-              radius: 6,
-              fill: mode === "working" || mode === "error" ? blobAlpha(cfg.color, 0.22) : undefined,
-              border: mode === "working" || mode === "error" ? blobAlpha(cfg.color, 0.55) : undefined,
-              align: "center",
-              justify: "center",
-            },
-            [ui.box({ key: "sb-amo-status-dot", w: 6, h: 6, radius: 3, fill: cfg.color })],
-          ),
-          ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 650, color: cfg.color }),
-        ],
-      ),
-    ]);
+    const tSec = !reducedMotion && !paused ? now / 1000 : 0;
+    const headerBorder =
+      mode === "error"
+        ? blobAlpha(AMO.red, 0.65)
+        : mode === "idle"
+          ? blobAlpha(AMO.amber, 0.48)
+          : blobAlpha(AMO.emerald, 0.55);
+    const logoBorder =
+      mode === "error"
+        ? blobAlpha(AMO.red, 0.82)
+        : mode === "completed"
+          ? blobAlpha(AMO.emerald, 0.65)
+          : blobAlpha(AMO.amber, 0.65);
+    const pillColor = mode === "error" ? AMO.red : mode === "idle" ? AMO.amber : AMO.emerald;
+    const header = ui.box(
+      {
+        key: "sb-amo-head",
+        w: "full",
+        h: 44,
+        radius: 8,
+        clip: true,
+        fill: mode === "idle" ? "#09060E" : "#000000",
+        border: headerBorder,
+      },
+      [
+        ui.canvas({
+          key: "sb-amo-head-bg",
+          w: "full",
+          h: "full",
+          pin: { left: 0, top: 0, right: 0, bottom: 0 },
+          viewBox: [400, 44],
+          shapes: titleBarBgShapes(mode, tSec),
+          role: "presentation",
+        }),
+        ui.row(
+          {
+            key: "sb-amo-head-fg",
+            w: "full",
+            h: "full",
+            pin: { left: 0, top: 0, right: 0, bottom: 0 },
+            px: 10,
+            gap: 10,
+            align: "center",
+          },
+          [
+            ui.box(
+              {
+                key: "sb-amo-logo-frame",
+                w: 28,
+                h: 28,
+                radius: 7,
+                fill: "#000000",
+                border: logoBorder,
+                align: "center",
+                justify: "center",
+              },
+              [
+                ui.canvas({
+                  key: "sb-amo-logo",
+                  w: 26,
+                  h: 26,
+                  viewBox: [28, 28],
+                  shapes: moteLogoShapes(mode, tSec),
+                  role: "presentation",
+                }),
+              ],
+            ),
+            ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF", grow: 1 }),
+            ui.row(
+              {
+                key: "sb-amo-status-pill",
+                gap: 6,
+                align: "center",
+                px: 9,
+                py: 4,
+                fill: "#000000D9",
+                border: blobAlpha(pillColor, mode === "error" ? 0.72 : mode === "idle" ? 0.55 : 0.9),
+                radius: 6,
+              },
+              [
+                ui.canvas({
+                  key: "sb-amo-status-ping",
+                  w: 14,
+                  h: 14,
+                  viewBox: [14, 14],
+                  shapes: statusPingShapes(pillColor, tSec, mode === "error" ? 1.4 : mode === "idle" ? 0.55 : 0.95),
+                  role: "presentation",
+                }),
+                ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 650, color: pillColor }),
+              ],
+            ),
+          ],
+        ),
+      ],
+    );
 
     const memberCount = hasBoard ? members.length : roster.length;
     const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
@@ -2912,8 +3172,8 @@ module.exports = plugin.defineWindow((ctx) => {
       ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined, "circle-check"],
       ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined, "flag"],
     ];
-    const statsY0 = 46;
-    const statsY1 = 98;
+    const statsY0 = 60;
+    const statsY1 = 112;
     const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, statDefs.map((d, idx) => {
       const xL = 10 + idx * (statW + 6);
       const glow = panelGlow("stat-" + idx, statsY0, statsY1, panelRoster, mode, xL, xL + statW);

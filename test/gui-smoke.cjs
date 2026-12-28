@@ -145,8 +145,12 @@ function findRefreshButton(tree) {
   assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has motes and slime blobs");
   assert.ok(shapes.some((s) => s.kind === "path" && typeof s.d === "string" && s.d.includes("C")), "slime blob path rendered");
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
+  const headBg = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-head-bg")[0];
+  assert.ok(headBg && headBg.props.shapes.length > 8, "animated title bar background rendered");
   const logo = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-logo")[0];
-  assert.ok(logo && logo.props.shapes.some((s) => s.kind === "circle" && s.fill === "#F59E0B"), "orange hub logo rendered");
+  assert.ok(logo && logo.props.shapes.length > 5, "framed Mote logo rendered");
+  const statusPing = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-status-ping")[0];
+  assert.ok(statusPing && statusPing.props.shapes.length === 2, "status ping ring rendered");
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Mote").length, 1, "single Mote title");
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running").length, 1, "running status pill rendered");
   assert.ok(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow");
