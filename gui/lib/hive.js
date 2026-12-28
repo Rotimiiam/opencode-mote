@@ -228,6 +228,18 @@ function createHive(S) {
   }
 
   /** Realistic-ish bee drawn from transformed local coordinates. */
+  function pushBeeStripes(o) {
+    const { shapes, P, abRx, abRy, isQueen, s } = o;
+    const stripeCount = isQueen ? 5 : 4;
+    for (let k = 0; k < stripeCount; k++) {
+      const sx = -2 - k * (isQueen ? 4.6 : 4.4);
+      const t = (sx + 10) / abRx;
+      if (Math.abs(t) >= 0.97) continue;
+      const hh = abRy * Math.sqrt(1 - t * t) * 0.86;
+      shapes.push({ kind: "line", from: P(sx, -hh), to: P(sx - 1.2, hh), color: "#2A1505", width: Number((2.4 * s).toFixed(1)), cap: "round" });
+    }
+  }
+
   function pushBeeBody(o) {
     const { shapes, P, EP, scale: s, bright, isQueen } = o;
       // shadow
@@ -249,14 +261,7 @@ function createHive(S) {
         stroke: "#2A150599",
         strokeWidth: 1,
       });
-      const stripeCount = isQueen ? 5 : 4;
-      for (let k = 0; k < stripeCount; k++) {
-        const sx = -2 - k * (isQueen ? 4.6 : 4.4);
-        const t = (sx + 10) / abRx;
-        if (Math.abs(t) >= 0.97) continue;
-        const hh = abRy * Math.sqrt(1 - t * t) * 0.86;
-        shapes.push({ kind: "line", from: P(sx, -hh), to: P(sx - 1.2, hh), color: "#2A1505", width: Number((2.4 * s).toFixed(1)), cap: "round" });
-      }
+    pushBeeStripes({ shapes, P, abRx, abRy, isQueen, s });
       shapes.push({ kind: "polygon", points: EP({ lx: -12, ly: -3, rx: abRx * 0.52, ry: abRy * 0.3, rot: -0.2 }), fill: "#FFFFFF2E" });
 
       // thorax
@@ -387,6 +392,30 @@ function createHive(S) {
     });
   }
 
+  function cellStateForMember(m) {
+    const st = String(m.state || "").toLowerCase();
+    if (st === "working") return "active";
+    if (st === "killed" || st === "stopped") return "killed";
+    return "queued";
+  }
+
+  function placeRestMember(layout, m, i) {
+    const cellState = cellStateForMember(m);
+    const name = String(m.name || "").toLowerCase();
+    if (i < 6) {
+      const s = layout.ring1Slots[i];
+      const node = { x: s.x, y: s.y, r: HX_R, member: m, name, cellState, slot: i };
+      layout.ring1[i] = node;
+      layout.pos.set(name, node);
+      return;
+    }
+    const k = i - 6;
+    const s = layout.ring2Slots[k % layout.ring2Slots.length];
+    const node = { x: s.x, y: s.y, r: HX_R, member: m, name, cellState, slot: k };
+    layout.ring2[k] = node;
+    layout.pos.set(name, node);
+  }
+
   function layoutHive(members) {
     const cx = HIVE_W / 2;
     const cy = HIVE_H / 2;
@@ -401,23 +430,8 @@ function createHive(S) {
       const name = String(coord.name || "").toLowerCase();
       pos.set(name, { x: cx, y: cy, r: HX_QUEEN_R, member: coord, name, cellState: "queen" });
     }
-    rest.forEach((m, i) => {
-      const st = String(m.state || "").toLowerCase();
-      const cellState = st === "working" ? "active" : st === "killed" || st === "stopped" ? "killed" : "queued";
-      const name = String(m.name || "").toLowerCase();
-      if (i < 6) {
-        const s = ring1Slots[i];
-        const node = { x: s.x, y: s.y, r: HX_R, member: m, name, cellState, slot: i };
-        ring1[i] = node;
-        pos.set(name, node);
-      } else {
-        const k = i - 6;
-        const s = ring2Slots[k % ring2Slots.length];
-        const node = { x: s.x, y: s.y, r: HX_R, member: m, name, cellState, slot: k };
-        ring2[k] = node;
-        pos.set(name, node);
-      }
-    });
+    const layout = { pos, ring1, ring2, ring1Slots, ring2Slots };
+    rest.forEach((m, i) => placeRestMember(layout, m, i));
     return { pos, ring1, ring2, ring1Slots, ring2Slots, coord };
   }
 
@@ -519,63 +533,70 @@ function createHive(S) {
       }
   }
 
+  function edgeBow(a, b) {
+    if (a.name === "coordinator" || b.name === "coordinator") return 14;
+    if (a.cellState === "queen" || b.cellState === "queen") return 14;
+    return 26;
+  }
+
+  function pushMentionEdge(ctx, e, i) {
+    const a = ctx.pos.get(String((e && e.from) || "").toLowerCase());
+    const b = ctx.pos.get(String((e && e.to) || "").toLowerCase());
+    if (!a || !b || a === b) return;
+    const A = tf(a.x, a.y);
+    const B = tf(b.x, b.y);
+    const mx = (A[0] + B[0]) / 2;
+    const my = (A[1] + B[1]) / 2;
+    const dx = B[0] - A[0];
+    const dy = B[1] - A[1];
+    const len = Math.hypot(dx, dy) || 1;
+    const bow = edgeBow(a, b);
+    const qc2 = [Number((mx - (dy / len) * bow).toFixed(1)), Number((my + (dx / len) * bow).toFixed(1))];
+    const bright = ctx.pulseActive && (a.name === S.pulse.author || b.name === S.pulse.author);
+    const count = Number(e.count) || 0;
+    ctx.shapes.push({
+      kind: "path",
+      d: "M " + A[0] + " " + A[1] + " Q " + qc2[0] + " " + qc2[1] + " " + B[0] + " " + B[1],
+      stroke: bright ? C.edgeBright : C.edge,
+      strokeWidth: Number(Math.min(3, 1.4 + count * 0.4).toFixed(2)),
+      dash: [4, 6],
+      dashOffset: ctx.animate ? -(ctx.phase + (i % 5) * 2.1) : 0,
+      cap: "round",
+    });
+  }
+
   function buildHiveEdges(ctx) {
-      // mention edges
-      ctx.graph.forEach((e, i) => {
-        const a = ctx.pos.get(String((e && e.from) || "").toLowerCase());
-        const b = ctx.pos.get(String((e && e.to) || "").toLowerCase());
-        if (!a || !b || a === b) return;
-        const A = tf(a.x, a.y);
-        const B = tf(b.x, b.y);
-        const mx = (A[0] + B[0]) / 2;
-        const my = (A[1] + B[1]) / 2;
-        const dx = B[0] - A[0];
-        const dy = B[1] - A[1];
-        const len = Math.hypot(dx, dy) || 1;
-        const bow = a.name === "coordinator" || b.name === "coordinator" || a.cellState === "queen" || b.cellState === "queen" ? 14 : 26;
-        const qc2 = [Number((mx - (dy / len) * bow).toFixed(1)), Number((my + (dx / len) * bow).toFixed(1))];
-        const bright = ctx.pulseActive && (a.name === S.pulse.author || b.name === S.pulse.author);
-        const count = Number(e.count) || 0;
-        ctx.shapes.push({
-          kind: "path",
-          d: "M " + A[0] + " " + A[1] + " Q " + qc2[0] + " " + qc2[1] + " " + B[0] + " " + B[1],
-          stroke: bright ? C.edgeBright : C.edge,
-          strokeWidth: Number(Math.min(3, 1.4 + count * 0.4).toFixed(2)),
-          dash: [4, 6],
-          dashOffset: ctx.animate ? -(ctx.phase + (i % 5) * 2.1) : 0,
-          cap: "round",
-        });
-      });
+    ctx.graph.forEach((e, i) => pushMentionEdge(ctx, e, i));
   }
 
   function buildHivePulse(ctx) {
-      // S.pulse halo + tracer bee
-      if (ctx.pulseActive && S.pulse) {
-        const authorNode = ctx.pos.get(S.pulse.author);
-        if (authorNode) {
-          const ac = tf(authorNode.x, authorNode.y);
-          ctx.shapes.push({ kind: "circle", center: ac, radius: authorNode.r + 9, stroke: C.honeyBright, strokeWidth: 1.5 });
-        }
-        if (ctx.animate) {
-          const a = ctx.pos.get(S.pulse.author);
-          const b = S.pulse.target ? ctx.pos.get(S.pulse.target) : null;
-          if (a && b && a !== b) {
-            const A = tf(a.x, a.y);
-            const B = tf(b.x, b.y);
-            const mx = (A[0] + B[0]) / 2;
-            const my = (A[1] + B[1]) / 2;
-            const dx = B[0] - A[0];
-            const dy = B[1] - A[1];
-            const len = Math.hypot(dx, dy) || 1;
-            const bow = 22;
-            const qc2 = [mx - (dy / len) * bow, my + (dx / len) * bow];
-            const t = ((ctx.now - S.pulse.start) % BEE_RUN_MS) / BEE_RUN_MS;
-            const p1 = quadPoint(A, qc2, B, t);
-            const p2 = quadPoint(A, qc2, B, Math.min(1, t + 0.04));
-            pushBee({ shapes: ctx.shapes, bx: p1.x, by: p1.y, angle: Math.atan2(p2.y - p1.y, p2.x - p1.x), sec: ctx.sec, seed: 9, scale: 0.86, bright: true, isQueen: false });
-          }
+  // S.pulse halo + tracer bee
+    if (ctx.pulseActive && S.pulse) {
+      const authorNode = ctx.pos.get(S.pulse.author);
+      if (authorNode) {
+        const ac = tf(authorNode.x, authorNode.y);
+        ctx.shapes.push({ kind: "circle", center: ac, radius: authorNode.r + 9, stroke: C.honeyBright, strokeWidth: 1.5 });
+      }
+      if (ctx.animate) {
+        const a = ctx.pos.get(S.pulse.author);
+        const b = S.pulse.target ? ctx.pos.get(S.pulse.target) : null;
+        if (a && b && a !== b) {
+          const A = tf(a.x, a.y);
+          const B = tf(b.x, b.y);
+          const mx = (A[0] + B[0]) / 2;
+          const my = (A[1] + B[1]) / 2;
+          const dx = B[0] - A[0];
+          const dy = B[1] - A[1];
+          const len = Math.hypot(dx, dy) || 1;
+          const bow = 22;
+          const qc2 = [mx - (dy / len) * bow, my + (dx / len) * bow];
+          const t = ((ctx.now - S.pulse.start) % BEE_RUN_MS) / BEE_RUN_MS;
+          const p1 = quadPoint(A, qc2, B, t);
+          const p2 = quadPoint(A, qc2, B, Math.min(1, t + 0.04));
+          pushBee({ shapes: ctx.shapes, bx: p1.x, by: p1.y, angle: Math.atan2(p2.y - p1.y, p2.x - p1.x), sec: ctx.sec, seed: 9, scale: 0.86, bright: true, isQueen: false });
         }
       }
+    }
   }
 
   function buildHiveBees(ctx) {
@@ -742,7 +763,8 @@ function createHive(S) {
     return ;
   }
 
-  function buildBoardStats(members, posts, tasks, claims, doneTasks) {
+  function buildBoardStats(o) {
+    const { members, posts, tasks, claims, doneTasks } = o;
     return ;
   }
 
@@ -827,6 +849,34 @@ function createHive(S) {
     return nodes;
   }
 
+  function isIdleBoard(snap) {
+    if (!snap || snap.empty) return true;
+    if (snap.board) return false;
+    return !(Array.isArray(snap.members) && snap.members.length);
+  }
+
+  function pushBoardMain(children, snap, board) {
+    const members = Array.isArray(snap.members) ? snap.members : [];
+    const posts = Array.isArray(snap.posts) ? snap.posts : [];
+    const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
+    const claims = Array.isArray(snap.claims) ? snap.claims : [];
+    const doneTasks = tasks.filter((t) => t.status === "done").length;
+    const now = Date.now();
+    children.push(buildBoardStats({ members, posts, tasks, claims, doneTasks }));
+    const hive = renderHive(snap, now);
+    if (hive) children.push(hive);
+    const objective = buildBoardObjective(board);
+    if (objective) children.push(objective);
+    const membersNode = buildBoardMembers(snap);
+    if (membersNode) children.push(membersNode);
+    const tasksNode = buildBoardTasks(snap);
+    if (tasksNode) children.push(tasksNode);
+    const claimsNode = buildBoardClaims(snap);
+    if (claimsNode) children.push(claimsNode);
+    const postsNode = buildBoardPosts(snap);
+    if (postsNode) children.push(postsNode);
+  }
+
   function renderBoard() {
     const snap = S.info && S.info.snapshot;
     const board = (snap && snap.board) || (S.info && S.info.board);
@@ -835,28 +885,10 @@ function createHive(S) {
     const children = [...buildBoardHeader(title, boardStatus)];
     if (!S.info) {
       children.push(buildLoadingRow());
-    } else if (!snap || snap.empty || (!snap.board && !(Array.isArray(snap.members) && snap.members.length))) {
+    } else if (isIdleBoard(snap)) {
       children.push(...buildIdleBoard());
     } else {
-      const members = Array.isArray(snap.members) ? snap.members : [];
-      const posts = Array.isArray(snap.posts) ? snap.posts : [];
-      const tasks = Array.isArray(snap.tasks) ? snap.tasks : [];
-      const claims = Array.isArray(snap.claims) ? snap.claims : [];
-      const doneTasks = tasks.filter((t) => t.status === "done").length;
-      const now = Date.now();
-      children.push(buildBoardStats(members, posts, tasks, claims, doneTasks));
-      const hive = renderHive(snap, now);
-      if (hive) children.push(hive);
-      const objective = buildBoardObjective(board);
-      if (objective) children.push(objective);
-      const membersNode = buildBoardMembers(snap);
-      if (membersNode) children.push(membersNode);
-      const tasksNode = buildBoardTasks(snap);
-      if (tasksNode) children.push(tasksNode);
-      const claimsNode = buildBoardClaims(snap);
-      if (claimsNode) children.push(claimsNode);
-      const postsNode = buildBoardPosts(snap);
-      if (postsNode) children.push(postsNode);
+      pushBoardMain(children, snap, board);
     }
     children.push(...buildBoardActions());
     return ui.col(
