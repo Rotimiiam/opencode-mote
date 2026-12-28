@@ -3282,7 +3282,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (reducedMotion || paused) return;
     const now = Date.now();
     boostUntil = Math.max(boostUntil, now + (ms || BOOST_DURATION_MS));
-    scheduleAnimation(0);
+    scheduleAnimation();
   }
 
   function currentAnimDelay() {
@@ -3306,26 +3306,26 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
-  function scheduleAnimation(delay) {
+  function scheduleAnimation() {
     if (disposed) return;
     if (animTimer) clearTimeout(animTimer);
-    const ms = delay != null ? delay : currentAnimDelay();
+    const delay = currentAnimDelay();
+    const kind = delay === IDLE_SLEEP_MS ? "sleep" : delay === BOOST_ANIM_MS ? "boost" : "active";
     animTimer = setTimeout(() => {
       animTimer = null;
       if (disposed) return;
-      const now = Date.now();
-      if (now >= boostUntil && currentAnimDelay() === IDLE_SLEEP_MS) {
-        // Wake just one blob gently once every 20 minutes.
+      if (kind === "sleep") {
+        // One gentle stir every 20 minutes: wake just one blob, not the whole bank.
         const n = blobPhysics.entities.length;
         if (n > 0) triggerWake(Math.floor(Math.random() * n));
       }
       animTick += 1;
       refreshAnimated();
       scheduleAnimation();
-    }, ms);
+    }, delay);
   }
 
-  scheduleAnimation(800);
+  scheduleAnimation();
 
   try {
     ctx.Disposing.Connect(() => {
