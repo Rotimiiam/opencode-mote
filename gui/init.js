@@ -157,15 +157,23 @@ module.exports = plugin.defineWindow((ctx) => {
 
   let logoImageId = null;
   let logoTried = false;
+  function tryLoadSvgImage(svg, path) {
+    try {
+      if (Images && typeof Images.FromSvg === "function") {
+        const id = Images.FromSvg(svg);
+        if (id) return id;
+      }
+      if (Images && typeof Images.Load === "function") return Images.Load(path) || null;
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
   function ensureLogoImage() {
     if (logoTried) return logoImageId;
     logoTried = true;
-    try {
-      if (Images && typeof Images.FromSvg === "function") logoImageId = Images.FromSvg(MOTE_LOGO_SVG) || null;
-      if (!logoImageId && Images && typeof Images.Load === "function") logoImageId = Images.Load("assets/mote-logo.svg") || null;
-    } catch {
-      logoImageId = null;
-    }
+    logoImageId = tryLoadSvgImage(MOTE_LOGO_SVG, "assets/mote-logo.svg");
     return logoImageId;
   }
 
@@ -174,12 +182,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function ensureWordmarkImage() {
     if (wordmarkTried) return wordmarkImageId;
     wordmarkTried = true;
-    try {
-      if (Images && typeof Images.FromSvg === "function") wordmarkImageId = Images.FromSvg(MOTE_WORDMARK_SVG) || null;
-      if (!wordmarkImageId && Images && typeof Images.Load === "function") wordmarkImageId = Images.Load("assets/mote-wordmark.svg") || null;
-    } catch {
-      wordmarkImageId = null;
-    }
+    wordmarkImageId = tryLoadSvgImage(MOTE_WORDMARK_SVG, "assets/mote-wordmark.svg");
     return wordmarkImageId;
   }
 
@@ -216,6 +219,33 @@ module.exports = plugin.defineWindow((ctx) => {
   let coldStartTimer = null;
   let coldStartRetried = false;
 
+  const embedState = {
+    get embedId() { return embedId; },
+    set embedId(v) { embedId = v; },
+    get creating() { return creating; },
+    set creating(v) { creating = v; },
+    get createGen() { return createGen; },
+    set createGen(v) { createGen = v; },
+    get lastNavUrl() { return lastNavUrl; },
+    set lastNavUrl(v) { lastNavUrl = v; },
+    get reloadNonce() { return reloadNonce; },
+    set reloadNonce(v) { reloadNonce = v; },
+    get embedError() { return embedError; },
+    set embedError(v) { embedError = v; },
+    get coldStartTimer() { return coldStartTimer; },
+    set coldStartTimer(v) { coldStartTimer = v; },
+    get coldStartRetried() { return coldStartRetried; },
+    set coldStartRetried(v) { coldStartRetried = v; },
+    get disposed() { return disposed; },
+    get info() { return info; },
+    get preferNative() { return preferNative; },
+    set preferNative(v) { preferNative = v; },
+    Embeds, Browser, Layout, Theme,
+    notify: () => notifyPanelChanged(),
+    renderBoard: () => renderBoard(),
+  };
+  const { clearColdStartTimer, buildBoardUrl, currentBoardUrl, ensureEmbed, resetEmbed, computeEmbedViewState, renderFallback } = require("./lib/embed.js").createEmbed(embedState);
+
   function notifyPanelChanged() {
     if (contrib && typeof contrib.Refresh === "function") {
       try {
@@ -224,275 +254,6 @@ module.exports = plugin.defineWindow((ctx) => {
         // ignore
       }
     }
-  }
-
-  function clearColdStartTimer() {
-    if (coldStartTimer) {
-      clearTimeout(coldStartTimer);
-      coldStartTimer = null;
-    }
-  }
-
-  function isLoopbackBoardUrl(u) {
-    return typeof u === "string" && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(u);
-  }
-
-  function buildBoardUrl(base, embedded) {
-    if (!base) return "";
-    const hashIdx = base.indexOf("#");
-    const hash = hashIdx >= 0 ? base.slice(hashIdx) : "";
-    const withoutHash = hashIdx >= 0 ? base.slice(0, hashIdx) : base;
-    const qIdx = withoutHash.indexOf("?");
-    const pathPart = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
-    const rawQuery = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "";
-    const params = [];
-    if (rawQuery) {
-      for (const part of rawQuery.split("&")) {
-        if (!part) continue;
-        const eq = part.indexOf("=");
-        const k = eq >= 0 ? part.slice(0, eq) : part;
-        let dk = k;
-        try {
-          dk = decodeURIComponent(k.replace(/\+/g, " "));
-        } catch {
-          // keep raw
-        }
-        if (dk === "token" || dk === "embedded" || dk === "_r" || dk === "boardId") continue;
-        params.push(part);
-      }
-    }
-    if (embedded === true) params.push("embedded=1");
-    if (reloadNonce > 0) params.push("_r=" + encodeURIComponent(String(reloadNonce)));
-    return pathPart + (params.length ? "?" + params.join("&") : "") + hash;
-  }
-
-  function currentBoardUrl() {
-    if (info && typeof info.url === "string" && info.url) return info.url;
-    const port = info && Number.isFinite(Number(info.port)) && Number(info.port) > 0 ? Number(info.port) : BOARD_PORT;
-    return "http://127.0.0.1:" + port + "/";
-  }
-
-  function scheduleColdStartWatchdog(id) {
-    clearColdStartTimer();
-    if (disposed || coldStartRetried) return;
-    coldStartTimer = setTimeout(() => {
-      coldStartTimer = null;
-      if (disposed || embedId !== id || preferNative || !Embeds) return;
-      try {
-        const est = Embeds.State(id);
-        if (!est || est.status === "error" || est.status === "unavailable" || est.status === "closed") return;
-        if (est.status === "ready" && !est.loading && isLoopbackBoardUrl(est.url)) return;
-        coldStartRetried = true;
-        if (lastNavUrl) {
-          try {
-            Embeds.Navigate(id, lastNavUrl);
-          } catch {
-            // ignore
-          }
-        }
-        notifyPanelChanged();
-      } catch {
-        // ignore
-      }
-    }, 1800);
-  }
-
-  function syncThemeToEmbed() {
-    if (!embedId || !Embeds) return;
-    try {
-      const mode = Theme && typeof Theme.IsDark === "function" && Theme.IsDark() ? "dark" : "dark";
-      const map = [
-        ["--background", "bg-base"],
-        ["--card", "surface-1"],
-        ["--secondary", "surface-2"],
-        ["--foreground", "text-strong"],
-        ["--secondary-foreground", "text-base"],
-        ["--muted-foreground", "text-weak"],
-        ["--border", "border-weak"],
-        ["--card-border", "border-weak"],
-        ["--primary", "text-interactive"],
-        ["--sw-success", "status-success"],
-        ["--sw-warning", "status-warning"],
-        ["--sw-error", "status-danger"],
-      ];
-      const tokens = {};
-      if (Theme && typeof Theme.Resolve === "function") {
-        for (const [dest, src] of map) {
-          const val = Theme.Resolve(src);
-          if (val) tokens[dest] = val;
-        }
-      }
-      if (Theme && typeof Theme.Font === "function") {
-        const sans = Theme.Font("sans");
-        const mono = Theme.Font("mono");
-        if (sans) tokens["--font-family"] = sans;
-        if (mono) tokens["--editor-font-family"] = mono;
-      }
-      if (typeof Embeds.PostMessage === "function") {
-        Embeds.PostMessage(embedId, { type: "colony:theme", mode, tokens });
-      }
-    } catch {
-      // ignore
-    }
-  }
-
-  function resetEmbed() {
-    createGen += 1;
-    clearColdStartTimer();
-    coldStartRetried = false;
-    if (embedId && Embeds) {
-      try {
-        Embeds.Close(embedId);
-      } catch {
-        // ignore
-      }
-    }
-    embedId = null;
-    creating = false;
-    lastNavUrl = "";
-    embedError = null;
-    reloadNonce += 1;
-    notifyPanelChanged();
-  }
-
-  function embedEngineError() {
-    if (Browser && typeof Browser.Engine === "function") {
-      try {
-        const engine = Browser.Engine();
-        if (engine && (engine.state === "missing" || engine.state === "unsupported")) {
-          return engine.message || "Embedded web engine is " + engine.state + ".";
-        }
-      } catch {
-        // proceed
-      }
-    }
-    return null;
-  }
-
-  function prepareEmbedCreate(targetUrl) {
-    if (Browser && typeof Browser.Prepare === "function") {
-      try {
-        Browser.Prepare(15);
-      } catch {
-        // ignore
-      }
-    }
-    const sideW = Layout && typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
-    creating = true;
-    embedError = null;
-    lastNavUrl = targetUrl;
-    return { width: Number.isFinite(sideW) && sideW >= 320 ? Math.round(sideW) : 480, gen: ++createGen };
-  }
-
-  function onEmbedCreated(id, targetUrl, gen) {
-    const resolvedId = typeof id === "string" ? id : id && typeof id === "object" && typeof (/** @type {any} */ (id).id) === "string" ? /** @type {any} */ (id).id : "";
-    if (disposed || gen !== createGen) {
-      if (resolvedId && Embeds) {
-        try {
-          Embeds.Close(resolvedId);
-        } catch {
-          // ignore
-        }
-      }
-      return;
-    }
-    creating = false;
-    if (!resolvedId) {
-      notifyPanelChanged();
-      return;
-    }
-    embedId = resolvedId;
-    lastNavUrl = targetUrl;
-    embedError = null;
-    coldStartRetried = false;
-    try {
-      const st = Embeds.State(resolvedId);
-      if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
-        syncThemeToEmbed();
-      } else if (st && (st.status === "error" || st.status === "unavailable")) {
-        embedError = st.error || "Embedded web engine is unavailable";
-      } else if (st && st.status === "closed") {
-        clearColdStartTimer();
-        embedId = null;
-        lastNavUrl = "";
-        embedError = st.error || "Embedded web view closed.";
-      } else {
-        scheduleColdStartWatchdog(resolvedId);
-      }
-    } catch {
-      scheduleColdStartWatchdog(resolvedId);
-    }
-    notifyPanelChanged();
-  }
-
-  function onEmbedCreateError(err, gen) {
-    if (disposed || gen !== createGen) return;
-    creating = false;
-    embedError = err instanceof Error ? err.message : String(err || "Failed to create embed");
-    notifyPanelChanged();
-  }
-
-  function navigateEmbed(targetUrl) {
-    if (!embedId || targetUrl === lastNavUrl) return;
-    lastNavUrl = targetUrl;
-    try {
-      Embeds.Navigate(embedId, targetUrl);
-    } catch (err) {
-      embedError = err instanceof Error ? err.message : String(err || "Navigation failed");
-    }
-  }
-
-  function ensureEmbed(targetUrl) {
-    if (!targetUrl || disposed) return;
-    if (!Embeds || typeof Embeds.Available !== "function" || !Embeds.Available()) {
-      embedError = "Embedded web view is unavailable in this build.";
-      return;
-    }
-    const engineErr = embedEngineError();
-    if (engineErr) {
-      embedError = engineErr;
-      return;
-    }
-    if (!embedId && !creating && !embedError) {
-      const { width, gen } = prepareEmbedCreate(targetUrl);
-      Embeds.CreateAsync({ url: targetUrl, title: "Mote", width, height: 640, backgroundColor: "bg-base" }).then(
-        (id) => onEmbedCreated(id, targetUrl, gen),
-        (err) => onEmbedCreateError(err, gen),
-      );
-      return;
-    }
-    navigateEmbed(targetUrl);
-  }
-
-  if (Theme && Theme.Changed && typeof Theme.Changed.Connect === "function") {
-    Theme.Changed.Connect(() => syncThemeToEmbed());
-  }
-
-  if (Embeds && Embeds.Changed && typeof Embeds.Changed.Connect === "function") {
-    Embeds.Changed.Connect((id) => {
-      if (id !== embedId) return;
-      try {
-        const st = Embeds.State(id);
-        if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
-          clearColdStartTimer();
-          embedError = null;
-          syncThemeToEmbed();
-        }
-        if (st && (st.status === "error" || st.status === "unavailable")) {
-          clearColdStartTimer();
-          embedError = st.error || "Embedded web engine is unavailable";
-        }
-        if (st && st.status === "closed") {
-          clearColdStartTimer();
-          embedId = null;
-          lastNavUrl = "";
-          embedError = st.error || "Embedded web view closed.";
-        }
-      } catch {
-        // ignore
-      }
-      notifyPanelChanged();
-    });
   }
 
   function newestPostOf(snap) {
@@ -549,6 +310,16 @@ module.exports = plugin.defineWindow((ctx) => {
     return true;
   }
 
+  function isUsableRpcResult(res) {
+    return !!(res && res.ok && res.json && typeof res.json === "object");
+  }
+
+  function rpcDiagText(sidTag, out, snap) {
+    const keys = Object.keys(out).slice(0, 5).join(",");
+    const boardTag = snap && snap.board ? " b=" + snap.board.id : " b=null" + (snap && snap.empty ? "(e)" : "");
+    return "sid=" + sidTag + " k=" + keys + boardTag;
+  }
+
   async function pollViaRpc() {
     if (!Server || typeof Server.RpcAsync !== "function") {
       lastRpcDiag = "no-rpc";
@@ -566,10 +337,9 @@ module.exports = plugin.defineWindow((ctx) => {
     } catch (err) {
       return { ok: false, err: "RPC error: " + (err && err.message ? String(err.message) : String(err)) };
     }
-    if (res && res.ok && res.json && typeof res.json === "object") {
+    if (isUsableRpcResult(res)) {
       const { out, snap } = unwrapRpcSnapshot(res);
-      const keys = Object.keys(out).slice(0, 5).join(",");
-      lastRpcDiag = "sid=" + sidTag + " k=" + keys + (snap && snap.board ? " b=" + snap.board.id : " b=null" + (snap && snap.empty ? "(e)" : ""));
+      lastRpcDiag = rpcDiagText(sidTag, out, snap);
       if (applyRpcSnapshot(snap)) return { ok: true };
       return { ok: false, err: "RPC returned empty payload" };
     }
@@ -775,7 +545,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const R = {
       mode, cfg, now, tSec, snap, board, hasBoard, roster, panelRoster,
       posts, postCount, tasks, claims, members, doneTasks, failedTask, blockedTask, workingCount,
-      externalUrl, blobPhysics, y: statsY1, panelW: PANEL_W, panelH: PANEL_H,
+      externalUrl, blobPhysics, statsY0, statsY1, y: statsY1, panelW: PANEL_W, panelH: PANEL_H,
       get lastRpcDiag() { return lastRpcDiag; },
       get paused() { return paused; },
       set paused(v) { paused = v; panelState.paused = v; blobState.paused = v; },
@@ -787,22 +557,7 @@ module.exports = plugin.defineWindow((ctx) => {
     };
     const header = sections.buildHeader(R);
 
-    const activeMembers = hasBoard
-      ? members.filter((m) => !["killed", "stopped"].includes(String(m && m.state).toLowerCase()))
-      : members;
-    const memberCount = hasBoard ? activeMembers.length : roster.length;
-    const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
-    const statDefs = [
-      ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, mode === "idle" ? AMO.amber : undefined, "outline-pair"],
-      ["sb-amo-stat-posts", "POSTS", postCount, undefined, undefined, "speech-bubble"],
-      ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined, "circle-check"],
-      ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined, "flag"],
-    ];
-    const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, statDefs.map((d, idx) => {
-      const xL = 10 + idx * (statW + 6);
-      const glow = panelGlow({ key: "stat-" + idx, y0: statsY0, y1: statsY1, roster: panelRoster, mode, xL, xR: xL + statW });
-      return amoStatTile({ key: d[0], label: d[1], value: d[2], accent: d[3], highlight: d[4], glow, iconName: d[5] });
-    }));
+    const stats = sections.buildStats(R);
 
     const workHub = sections.buildWorkHub(R);
     const objective = sections.buildObjective(R);
@@ -817,7 +572,7 @@ module.exports = plugin.defineWindow((ctx) => {
     return !reducedMotion;
   }
 
-  function syncPanelProps(view, props) {
+  function syncPanelSession(props) {
     const nextSid = props && (props.sessionId || props.sessionID);
     if (nextSid && nextSid !== panelSessionId) {
       panelSessionId = nextSid;
@@ -825,6 +580,9 @@ module.exports = plugin.defineWindow((ctx) => {
       info = null;
       setTimeout(() => { if (!disposed) poll(); }, 0);
     }
+  }
+
+  function syncPanelViewport(view, props) {
     reducedMotion = !!(view && view.reducedMotion);
     panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
     if (props && typeof props.active === "boolean") panelActive = props.active;
@@ -832,31 +590,9 @@ module.exports = plugin.defineWindow((ctx) => {
     if (props && Number.isFinite(props.height) && props.height > 0) { PANEL_H = props.height; blobState.panelH = PANEL_H; }
   }
 
-  function computeEmbedViewState(embedUrl) {
-    let embedReady = false;
-    let fallbackReason = embedError;
-    if (embedUrl && !preferNative && embedId && Embeds) {
-      try {
-        const est = Embeds.State(embedId);
-        if (est && est.status !== "error" && est.status !== "unavailable" && est.status !== "closed") {
-          embedReady = true;
-          fallbackReason = null;
-        } else if (est && (est.status === "error" || est.status === "unavailable")) {
-          fallbackReason = est.error || "Embedded web engine is unavailable";
-        } else if (est && est.status === "closed") {
-          clearColdStartTimer();
-          embedId = null;
-          lastNavUrl = "";
-          embedError = est.error || "Embedded web view closed.";
-          fallbackReason = embedError;
-        }
-      } catch {
-        embedReady = false;
-      }
-    } else if (embedUrl && !preferNative && creating && !fallbackReason) {
-      fallbackReason = "Starting embedded Mote view...";
-    }
-    return { embedReady, fallbackReason };
+  function syncPanelProps(view, props) {
+    syncPanelSession(props);
+    syncPanelViewport(view, props);
   }
 
   function buildEmbedHeader(panelTitle) {
@@ -896,6 +632,41 @@ module.exports = plugin.defineWindow((ctx) => {
     ];
   }
 
+  function buildExpandButton(showExpand) {
+    if (!showExpand) return null;
+      return (
+        ui.button({
+          key: "swarm-expand",
+          icon: expanded ? "collapse" : "expand",
+          label: expanded ? "Restore panel width" : "Expand panel width",
+          help: expanded ? "Restore panel width" : "Expand panel width",
+          size: "small",
+          variant: "ghost",
+          onPress: () => {
+            if (Layout && typeof Layout.ResizeSide === "function") {
+              if (!expanded) {
+                const currentW = typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
+                savedSideWidth = Number.isFinite(currentW) && currentW > 0 ? currentW : 480;
+                expanded = true;
+                Layout.ResizeSide(Math.max(840, savedSideWidth + 320));
+              } else {
+                expanded = false;
+                Layout.ResizeSide(savedSideWidth);
+              }
+              notifyPanelChanged();
+            }
+          },
+        })
+      );
+  }
+
+  function renderEmbedBody(embedReady, fallbackReason, view) {
+    if (embedReady && embedId) {
+      return ui.embed({ key: "swarm-board-embed", embed: embedId, w: "full", grow: 1 });
+    }
+    return renderFallback(view, fallbackReason);
+  }
+
   contrib = ctx.AddPanel({
     id: "swarm-board",
     title: "Mote",
@@ -928,44 +699,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
         const headerChildren = buildEmbedHeader(panelTitle);
 
-        if (!embedUrl || preferNative) {
-          headerChildren.push(
-            ui.button({
-              key: "swarm-expand",
-              icon: expanded ? "collapse" : "expand",
-              label: expanded ? "Restore panel width" : "Expand panel width",
-              help: expanded ? "Restore panel width" : "Expand panel width",
-              size: "small",
-              variant: "ghost",
-              onPress: () => {
-                if (Layout && typeof Layout.ResizeSide === "function") {
-                  if (!expanded) {
-                    const currentW = typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
-                    savedSideWidth = Number.isFinite(currentW) && currentW > 0 ? currentW : 480;
-                    expanded = true;
-                    Layout.ResizeSide(Math.max(840, savedSideWidth + 320));
-                  } else {
-                    expanded = false;
-                    Layout.ResizeSide(savedSideWidth);
-                  }
-                  notifyPanelChanged();
-                }
-              },
-            }),
-          );
-        }
-
-        let body;
-        if (embedUrl && !preferNative && embedReady && embedId) {
-          body = ui.embed({
-            key: "swarm-board-embed",
-            embed: embedId,
-            w: "full",
-            grow: 1,
-          });
-        } else {
-          body = renderFallback(view, fallbackReason);
-        }
+        const expandBtn = buildExpandButton(!embedUrl || preferNative);
+        if (expandBtn) headerChildren.push(expandBtn);
+        const body = renderEmbedBody(embedUrl && !preferNative && embedReady, fallbackReason, view);
 
         return ui.col({ key: "swarm-panel-root", w: "full", h: "full", fill: "bg-base" }, [
           ui.row(
@@ -994,6 +730,40 @@ module.exports = plugin.defineWindow((ctx) => {
     },
   });
 
+  function syncGlobalViewport(view, props) {
+    reducedMotion = !!(view && view.reducedMotion);
+    panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
+    if (props && Number.isFinite(props.width) && props.width > 0) { globalW = props.width; blobState.globalW = globalW; }
+    if (props && Number.isFinite(props.height) && props.height > 0) { globalH = props.height; blobState.globalH = globalH; }
+  }
+
+  function buildGlobalHits(hitPoints) {
+    return hitPoints.map((h) =>
+                ui.box({
+                  key: "swarm-global-hit-" + h.idx,
+                  w: 46,
+                  h: 46,
+                  pin: { left: Math.round(h.x - 23), top: Math.round(h.y - 23) },
+                  radius: 23,
+                  fill: "#00000001",
+                  onPress: () => {
+                    triggerWake(h.idx);
+                    notifyPanelChanged();
+                  },
+                  onHover: (ev) => {
+                    if (ev && ev.entered) {
+                      blobPhysics.pointer.x = h.x;
+                      blobPhysics.pointer.y = h.y;
+                      blobPhysics.pointer.at = Date.now();
+                      blobPhysics.pointer.inside = true;
+                      triggerWake(h.idx);
+                      notifyPanelChanged();
+                    }
+                  },
+                })
+    );
+  }
+
   try {
     if (typeof ctx.AddSlot === "function") {
       globalContrib = ctx.AddSlot({
@@ -1002,11 +772,7 @@ module.exports = plugin.defineWindow((ctx) => {
         order: 5,
         render(view, props) {
           try {
-            reducedMotion = !!(view && view.reducedMotion);
-            panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
-        panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
-            if (props && Number.isFinite(props.width) && props.width > 0) { globalW = props.width; blobState.globalW = globalW; }
-            if (props && Number.isFinite(props.height) && props.height > 0) { globalH = props.height; blobState.globalH = globalH; }
+            syncGlobalViewport(view, props);
             const built = buildGlobalOverlayShapes(Date.now());
             if (typeof ui.canvas !== "function") return null;
             const canvas = ui.canvas({
@@ -1017,30 +783,7 @@ module.exports = plugin.defineWindow((ctx) => {
               shapes: built.shapes,
               role: "presentation",
             });
-            const hits = (built.hitPoints || []).map((h) =>
-              ui.box({
-                key: "swarm-global-hit-" + h.idx,
-                w: 46,
-                h: 46,
-                pin: { left: Math.round(h.x - 23), top: Math.round(h.y - 23) },
-                radius: 23,
-                fill: "#00000001",
-                onPress: () => {
-                  triggerWake(h.idx);
-                  notifyPanelChanged();
-                },
-                onHover: (ev) => {
-                  if (ev && ev.entered) {
-                    blobPhysics.pointer.x = h.x;
-                    blobPhysics.pointer.y = h.y;
-                    blobPhysics.pointer.at = Date.now();
-                    blobPhysics.pointer.inside = true;
-                    triggerWake(h.idx);
-                    notifyPanelChanged();
-                  }
-                },
-              }),
-            );
+            const hits = buildGlobalHits(built.hitPoints || []);
             return ui.box({ key: "swarm-global-root", w: built.w, h: built.h }, [canvas, ...hits]);
           } catch {
             return null;
@@ -1050,30 +793,6 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   } catch {
     globalContrib = null;
-  }
-
-  function renderFallback(view, reason) {
-    const native = renderBoard();
-    if (!reason) return native;
-    void view;
-    return ui.col({ key: "swarm-native-with-notice", w: "full", grow: 1, minH: 0 }, [
-      ui.col({ key: "swarm-native-notice", w: "full", pad: 10, gap: 6, fill: "surface-1", border: "border-weak", radius: 6 }, [
-        ui.text(reason, { size: 12, color: "text-weak", wrap: true }),
-        ui.row({ gap: 6, align: "center" }, [
-          ui.button({
-            key: "swarm-retry-embed",
-            text: "Retry Web View",
-            size: "small",
-            variant: "ghost",
-            onPress: () => {
-              preferNative = false;
-              resetEmbed();
-            },
-          }),
-        ]),
-      ]),
-      native,
-    ]);
   }
 
   poll();
