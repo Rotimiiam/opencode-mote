@@ -1504,8 +1504,8 @@ module.exports = plugin.defineWindow((ctx) => {
 
   const AMO = {
     bg: "#000000",
-    card: "#0A0A0A",
-    card2: "#0F0F0F",
+    card: "#0A0A0A00",
+    card2: "#0F0F0F00",
     line: "#1F1F1F",
     line2: "#262626",
     text: "#F3F4F6",
@@ -1893,10 +1893,11 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function pushBlobShape(shapes, blob, idx, sec, animate, now) {
-    const st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
+    const awake = !!blob.awake;
+    let st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
+    if (awake && st.eyes === "closed") st = { ...st, eyes: "open" };
     const base = Number.isFinite(blob.x) && Number.isFinite(blob.y) ? [blob.x, blob.y] : BLOB_POS[idx % BLOB_POS.length];
     const scale = idx === 6 ? 0.9 : 0.96;
-    const awake = !!blob.awake;
 
     let dx = 0;
     let dy = 0;
@@ -2145,6 +2146,29 @@ module.exports = plugin.defineWindow((ctx) => {
     ]);
   }
 
+  function panelGlow(y0, y1, roster, mode) {
+    const now = Date.now();
+    const animate = !reducedMotion && !paused;
+    let best = 0;
+    let color = AMO.line;
+    roster.forEach((b) => {
+      if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
+      const yy = b.y;
+      const yDist = yy < y0 ? y0 - yy : yy > y1 ? yy - y1 : 0;
+      const xDist = b.x < 20 ? 20 - b.x : b.x > OVERLAY_W - 20 ? b.x - (OVERLAY_W - 20) : 0;
+      const d = Math.hypot(xDist, yDist);
+      if (d < 100) {
+        const prox = (100 - d) / 100;
+        if (prox > best) {
+          best = prox;
+          const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+          color = blobAlpha(st.base, 0.22 + prox * 0.45);
+        }
+      }
+    });
+    return { border: best > 0.08 ? color : undefined, fill: best > 0.08 ? blobAlpha(color, 0.05) : undefined, prox: best };
+  }
+
   function renderBlobsPanel() {
     const now = Date.now();
     if (!info) {
@@ -2262,8 +2286,10 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
+    const workGlow = panelGlow(100, 300, roster, mode);
     const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
-      border: mode === "error" ? blobAlpha(AMO.red, 0.45) : AMO.line,
+      border: mode === "error" ? blobAlpha(AMO.red, 0.45) : workGlow.border || AMO.line,
+      fill: workGlow.fill || AMO.card,
       gap: 4,
       pad: 8,
     });
@@ -2285,6 +2311,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
           : null;
 
+    const objGlow = panelGlow(300, 365, roster, mode);
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -2294,7 +2321,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
         ui.text(objectiveText, { key: "sb-amo-obj-text", size: 11, weight: 500, color: mode === "idle" ? AMO.muted : AMO.text, wrap: true }),
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : mode === "completed" ? blobAlpha(AMO.violet, 0.55) : AMO.line, gap: 3 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : objGlow.border || (mode === "completed" ? blobAlpha(AMO.violet, 0.55) : AMO.line), fill: objGlow.fill || AMO.card, gap: 3 },
     );
 
     // Members (compact chips; expand for detail).
@@ -2338,6 +2365,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const membersBody = membersExpanded ? memberDetail : [ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips)];
 
+    const memGlow = panelGlow(370, 520, roster, mode);
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("Members", { key: "sb-amo-members-title", size: 12, weight: 700, color: AMO.text, grow: 1 }),
@@ -2354,7 +2382,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }),
       ]),
       ...membersBody,
-    ]);
+    ], { border: memGlow.border || AMO.line, fill: memGlow.fill || AMO.card });
 
     // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
@@ -2396,6 +2424,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ? [...(taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])]
       : [ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])];
 
+    const taskGlow = panelGlow(525, 640, roster, mode);
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
@@ -2418,7 +2447,7 @@ module.exports = plugin.defineWindow((ctx) => {
         ]),
         ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : AMO.line, gap: 5 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: taskGlow.fill || AMO.card, gap: 5 },
     );
 
     // Recent posts (last 3).
@@ -2438,13 +2467,14 @@ module.exports = plugin.defineWindow((ctx) => {
       ]);
     });
 
+    const postGlow = panelGlow(645, 760, roster, mode);
     const postsCard = amoCard(
       "sb-amo-posts",
       [
         amoSectionHead("sb-amo-posts-head", "Recent posts", mode === "error" ? "error log" : "", mode === "error" ? AMO.red : AMO.muted),
         ...(postRows.length ? postRows : [ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 10, color: AMO.muted })]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : AMO.line, gap: 4 },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: postGlow.fill || AMO.card, gap: 4 },
     );
 
     const resetRefresh = () => {
@@ -2506,6 +2536,8 @@ module.exports = plugin.defineWindow((ctx) => {
       viewBox: [OVERLAY_W, OVERLAY_H],
       shapes: buildOverlayShapes(roster, mode, now),
       role: "presentation",
+      onPointerMove: handleBlobPointerMove,
+      onPointerDown: handleBlobPointerDown,
     });
 
     return ui.box(
@@ -2514,10 +2546,8 @@ module.exports = plugin.defineWindow((ctx) => {
         w: "full",
         h: "full",
         fill: AMO.bg,
-        onPointerMove: handleBlobPointerMove,
-        onPointerDown: handleBlobPointerDown,
       },
-      [content, overlay],
+      [overlay, content],
     );
   }
 

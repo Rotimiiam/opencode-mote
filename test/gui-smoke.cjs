@@ -182,11 +182,12 @@ function findRefreshButton(tree) {
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
   // 5. Pointer interaction: moving the pointer then clicking a blob wakes it and shows a speech bubble.
-  const rootBox = walk(treeIdle, (n) => n.kind === "box" && n.props.key === "sb-amo-root")[0];
-  assert.equal(typeof rootBox.props.onPointerMove, "function", "root handles pointer move");
-  assert.equal(typeof rootBox.props.onPointerDown, "function", "root handles pointer down");
-  rootBox.props.onPointerMove({ nx: 62 / 480, ny: 150 / 820, inside: true });
-  rootBox.props.onPointerDown({ nx: 62 / 480, ny: 150 / 820, inside: true });
+  const overlayCanvas = walk(treeIdle, (n) => n.kind === "canvas" && n.props.key === "sb-amo-overlay")[0];
+  assert.ok(overlayCanvas, "overlay canvas present");
+  assert.equal(typeof overlayCanvas.props.onPointerMove, "function", "overlay handles pointer move");
+  assert.equal(typeof overlayCanvas.props.onPointerDown, "function", "overlay handles pointer down");
+  overlayCanvas.props.onPointerMove({ nx: 62 / 480, ny: 150 / 820, inside: true });
+  overlayCanvas.props.onPointerDown({ nx: 62 / 480, ny: 150 / 820, inside: true });
   const treeAfterClick = spec.render({ reducedMotion: false });
   assert.ok(walk(treeAfterClick, (n) => n.kind === "text" && /Crew awake|:/.test(textOf(n))).some((n) => String(n.props.key || "").includes("bubble")), "clicking a blob triggers a speech bubble");
   const clickShapes = walk(treeAfterClick, (n) => n.kind === "canvas")[0].props.shapes;
