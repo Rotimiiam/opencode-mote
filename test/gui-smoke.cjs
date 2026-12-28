@@ -27,6 +27,7 @@ const fakeUi = {
   embed: (props) => node("embed", props),
   divider: (props) => node("divider", props),
   badge: (props) => node("badge", props),
+  icon: (name, props) => node("icon", { name, ...(props || {}) }),
 };
 
 const origLoad = Module._load;

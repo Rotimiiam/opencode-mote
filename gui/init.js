@@ -1517,12 +1517,12 @@ module.exports = plugin.defineWindow((ctx) => {
   const AMO = {
     bg: "#000000",
     card: "#0A0A0A",
-    card2: "#0A0A0A",
-    btn: "#111111",
-    line: "#27313D",
-    line2: "#2E3946",
-    steelA: "#11161D",
-    steelB: "#080A0D",
+    card2: "#040405",
+    btn: "#0F0F10",
+    line: "#1F1F1F",
+    line2: "#2A2A2D",
+    steelA: "#0D0E10",
+    steelB: "#060607",
     text: "#F3F4F6",
     dim: "#9CA3AF",
     muted: "#6B7280",
@@ -2124,9 +2124,32 @@ module.exports = plugin.defineWindow((ctx) => {
       shapes.push({
         kind: "circle",
         center: [cx, cy],
-        radius: (29 + pulse * 4) * scale,
-        stroke: blobAlpha(st.base, 0.34 + pulse * 0.2),
-        strokeWidth: 1.4,
+        radius: 34 * scale,
+        gradient: {
+          kind: "radial",
+          center: [cx, cy],
+          radius: 34 * scale,
+          stops: [
+            { offset: 0, color: blobAlpha(st.base, 0.22 + pulse * 0.1) },
+            { offset: 0.6, color: blobAlpha(st.base, 0.08) },
+            { offset: 1, color: blobAlpha(st.base, 0) },
+          ],
+        },
+      });
+      shapes.push({
+        kind: "circle",
+        center: [cx, cy],
+        radius: (28 + pulse * 5) * scale,
+        stroke: blobAlpha(st.base, 0.40 + pulse * 0.22),
+        strokeWidth: 1.3,
+      });
+      shapes.push({
+        kind: "circle",
+        center: [cx, cy],
+        radius: (33 + pulse * 6) * scale,
+        stroke: blobAlpha(st.hi, 0.16 + pulse * 0.12),
+        strokeWidth: 0.9,
+        dash: [4, 4],
       });
       const gx = cx + 23 * scale;
       const gy = cy - 23 * scale;
@@ -2155,13 +2178,27 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     if (blob.state === "error") {
-      shapes.push({ kind: "circle", center: [cx + 22 * scale, cy - 18 * scale], radius: 3.2 * scale, fill: "#93C5FD" });
+      const dxDrop = cx + 22 * scale;
+      const dyDrop = cy - 22 * scale;
+      const rDrop = 4.2 * scale;
       shapes.push({
         kind: "path",
-        d: "M " + (cx + 18 * scale) + " " + (cy - 30 * scale) + " Q " + (cx + 22 * scale) + " " + (cy - 34 * scale) + " " + (cx + 26 * scale) + " " + (cy - 30 * scale),
-        stroke: "#93C5FD",
-        strokeWidth: 1.6,
-        cap: "round",
+        d: "M " + dxDrop.toFixed(1) + " " + (dyDrop - rDrop * 1.6).toFixed(1) +
+          " C " + (dxDrop + rDrop * 1.1).toFixed(1) + " " + (dyDrop - rDrop * 0.2).toFixed(1) +
+          ", " + (dxDrop + rDrop * 1.1).toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
+          ", " + dxDrop.toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
+          " C " + (dxDrop - rDrop * 1.1).toFixed(1) + " " + (dyDrop + rDrop).toFixed(1) +
+          ", " + (dxDrop - rDrop * 1.1).toFixed(1) + " " + (dyDrop - rDrop * 0.2).toFixed(1) +
+          ", " + dxDrop.toFixed(1) + " " + (dyDrop - rDrop * 1.6).toFixed(1) + " Z",
+        fill: "#60A5FA",
+        stroke: "#BFDBFE",
+        strokeWidth: 0.7,
+      });
+      shapes.push({
+        kind: "circle",
+        center: [Number((dxDrop - 1.2 * scale).toFixed(1)), Number((dyDrop + 0.3 * scale).toFixed(1))],
+        radius: 1.0 * scale,
+        fill: "#FFFFFFCC",
       });
     }
 
@@ -2190,31 +2227,41 @@ module.exports = plugin.defineWindow((ctx) => {
       " C " + D(51, 51) + " " + D(43, 55) + " " + D(32, 55) +
       " C " + D(21, 55) + " " + D(13, 51) + " " + D(12, 40) + " Z";
 
-    // Crisp flat fill like Stitch's SVG blob.
+    // Plump Stitch-style glossy gel body with 3-stop vertical gradient.
     shapes.push({
       kind: "path",
       d: bodyD,
-      fill: st.base,
-      stroke: st.hi,
-      strokeWidth: 1.5,
+      gradient: {
+        kind: "linear",
+        from: [cx, cy - 23 * sy],
+        to: [cx, cy + 22 * sy],
+        stops: [
+          { offset: 0, color: st.hi },
+          { offset: 0.28, color: st.base },
+          { offset: 1, color: st.dark },
+        ],
+      },
+      stroke: blobAlpha(st.hi, 0.65),
+      strokeWidth: 1.15,
       join: "round",
     });
     shapes.push({
       kind: "path",
-      d: "M " + D(16, 43) + " C " + D(19, 51) + " " + D(27, 55) + " " + D(32, 55),
-      stroke: blobAlpha(st.hi, 0.45),
-      strokeWidth: 2.0 * sx,
+      d: "M " + D(17, 45) + " C " + D(21, 51.5) + " " + D(28, 54) + " " + D(36, 53.5),
+      stroke: blobAlpha(st.hi, 0.32),
+      strokeWidth: 1.8 * sx,
       cap: "round",
     });
 
+    // Crisp glossy upper-left specular highlight + catchlight dot.
     shapes.push({
       kind: "path",
-      d: "M " + D(19, 22) + " C " + D(22, 15) + " " + D(28, 13) + " " + D(34, 14),
-      stroke: "#FFFFFFB3",
-      strokeWidth: 2.4 * sx,
+      d: "M " + D(18.5, 23) + " C " + D(21, 15.5) + " " + D(27, 13.5) + " " + D(33.5, 14.5),
+      stroke: "#FFFFFFCC",
+      strokeWidth: 2.6 * sx,
       cap: "round",
     });
-    shapes.push({ kind: "circle", center: p(17, 28), radius: 1.8 * sx, fill: "#FFFFFFD9" });
+    shapes.push({ kind: "circle", center: p(17.5, 28.5), radius: 1.7 * sx, fill: "#FFFFFFE6" });
 
     const c1 = p(17, 35);
     const c2 = p(47, 35);
@@ -2224,8 +2271,8 @@ module.exports = plugin.defineWindow((ctx) => {
     const eyeL = p(24, 29);
     const eyeR = p(40, 29);
     if (st.eyes === "closed") {
-      shapes.push({ kind: "path", d: "M " + D(20, 29) + " Q " + D(24, 33) + " " + D(28, 29), stroke: "#090D16", strokeWidth: 2.2 * sx, cap: "round" });
-      shapes.push({ kind: "path", d: "M " + D(36, 29) + " Q " + D(40, 33) + " " + D(44, 29), stroke: "#090D16", strokeWidth: 2.2 * sx, cap: "round" });
+      shapes.push({ kind: "path", d: "M " + D(19.5, 29.5) + " Q " + D(24, 34) + " " + D(28.5, 29.5), stroke: "#090D16", strokeWidth: 2.4 * sx, cap: "round" });
+      shapes.push({ kind: "path", d: "M " + D(35.5, 29.5) + " Q " + D(40, 34) + " " + D(44.5, 29.5), stroke: "#090D16", strokeWidth: 2.4 * sx, cap: "round" });
     } else if (st.eyes === "cross") {
       shapes.push({ kind: "line", from: p(21, 26), to: p(27, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
       shapes.push({ kind: "line", from: p(27, 26), to: p(21, 32), color: "#090D16", width: 2.2 * sx, cap: "round" });
@@ -2239,7 +2286,7 @@ module.exports = plugin.defineWindow((ctx) => {
     }
 
     if (st.eyes === "closed") {
-      shapes.push({ kind: "circle", center: p(32, 35), radius: 2.0 * sx, fill: "#090D16" });
+      shapes.push({ kind: "path", d: "M " + D(30, 36) + " Q " + D(32, 37.8) + " " + D(34, 36), stroke: "#090D16", strokeWidth: 1.7 * sx, cap: "round" });
     } else if (blob.state === "done") {
       shapes.push({
         kind: "path",
@@ -2297,39 +2344,6 @@ module.exports = plugin.defineWindow((ctx) => {
       });
     }
 
-    // Dot-gradient field: subtle halftone dots that light up around blobs (alive panels).
-    const cols = 8;
-    const rows = 10;
-    for (let gy = 0; gy < rows; gy++) {
-      for (let gx = 0; gx < cols; gx++) {
-        const dx = ((gx + 0.5) / cols) * PANEL_W;
-        const dy = ((gy + 0.5) / rows) * PANEL_H;
-        let near = 0;
-        let dotColor = cfg.color;
-        roster.forEach((b) => {
-          if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
-          const d = Math.hypot(b.x - dx, b.y - dy);
-          if (d < 130) {
-            const p = 1 - d / 130;
-            if (p > near) {
-              near = p;
-              const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-              dotColor = st.base;
-            }
-          }
-        });
-        const twinkle = animate ? 0.5 + 0.5 * Math.sin(sec * 1.8 + gx * 0.9 + gy * 0.7) : 0.5;
-        const alpha = 0.03 + near * 0.22 * twinkle;
-        const r = 1.1 + near * 1.9;
-        front.push({
-          kind: "circle",
-          center: [Number(dx.toFixed(1)), Number(dy.toFixed(1))],
-          radius: Number(r.toFixed(2)),
-          fill: blobAlpha(dotColor, alpha),
-        });
-      }
-    }
-
     roster.forEach((blob, idx) => {
       const target = blob.behind ? back : front;
       pushBlobShape(target, blob, idx, sec, animate, now);
@@ -2341,22 +2355,49 @@ module.exports = plugin.defineWindow((ctx) => {
     return Number.isFinite(v) ? v : 0;
   }
 
-  function amoStatTile(key, label, value, accent, highlight, bend, border, gradient, transform) {
+  function miniStatIcon(key, iconName, color) {
+    if (iconName === "flag") {
+      return ui.canvas({
+        key: key + "-icon",
+        w: 11,
+        h: 11,
+        viewBox: [12, 12],
+        role: "presentation",
+        shapes: [
+          { kind: "line", from: [2.5, 1.5], to: [2.5, 10.5], color: color, width: 1.2, cap: "round" },
+          { kind: "path", d: "M 2.5 2 L 9.5 2 L 7.8 4.5 L 9.5 7 L 2.5 7 Z", stroke: color, strokeWidth: 1.1, fill: blobAlpha(color, 0.14), join: "round" },
+        ],
+      });
+    }
+    if (typeof ui.icon === "function") {
+      return ui.icon(iconName, { key: key + "-icon", size: 11, color: color });
+    }
+    return null;
+  }
+
+  function amoStatTile(key, label, value, accent, highlight, glow, iconName) {
+    const iconColor = highlight || AMO.muted;
     const inner = ui.col(
       { key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 },
       [
-        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim }),
+        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
+          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
+          iconName ? miniStatIcon(key, iconName, iconColor) : null,
+        ]),
         ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
       ],
     );
-    if (bend) {
+    if (glow && glow.bends) {
+      const w = glow.w || 88;
+      const h = glow.h || 52;
+      const border = highlight ? blobAlpha(highlight, 0.55) : glow.border || AMO.line;
       const bg = ui.canvas({
         key: key + "-bent-bg",
         w: "full",
         h: "full",
         pin: { left: 0, top: 0, right: 0, bottom: 0 },
-        viewBox: [100, 100],
-        shapes: bentPanelShapes(bend, border || AMO.line, gradient),
+        viewBox: [w, h],
+        shapes: bentPanelShapes(glow.bends, w, h, border, glow),
         role: "presentation",
       });
       return ui.box(
@@ -2364,9 +2405,9 @@ module.exports = plugin.defineWindow((ctx) => {
           key,
           grow: 1,
           minW: 0,
-          offset: transform && transform.offset,
-          scale: transform && transform.scale,
-          rotate: transform && transform.rotate,
+          offset: glow.offset,
+          scale: glow.scale,
+          rotate: glow.rotate,
         },
         [bg, inner],
       );
@@ -2377,26 +2418,28 @@ module.exports = plugin.defineWindow((ctx) => {
         gap: 2,
         pad: 6,
         px: 8,
-        gradient: [AMO.steelA, AMO.steelB],
-        angle: 180,
+        fill: AMO.card,
         border: highlight ? blobAlpha(highlight, 0.55) : AMO.line,
-        radius: 4,
+        radius: 5,
         grow: 1,
         minW: 0,
       },
       [
-        ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim }),
+        ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
+          ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
+          iconName ? miniStatIcon(key, iconName, iconColor) : null,
+        ]),
         ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
       ],
     );
   }
 
   function loserHorizontalEdge(xStart, xEnd, y, contactX, bend, radius) {
-    if (Math.abs(bend) < 0.12) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    if (Math.abs(bend) < 0.15) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
     const minX = Math.min(xStart, xEnd);
     const maxX = Math.max(xStart, xEnd);
     const half = Math.min(radius, (maxX - minX - 2) / 2);
-    if (half <= 1) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
+    if (half <= 2) return "L " + xEnd.toFixed(2) + " " + y.toFixed(2);
     const cx = Math.max(minX + half, Math.min(maxX - half, contactX));
     const k = half * 0.48;
     const peakY = y + bend;
@@ -2409,11 +2452,11 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function loserVerticalEdge(yStart, yEnd, x, contactY, bend, radius) {
-    if (Math.abs(bend) < 0.12) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    if (Math.abs(bend) < 0.15) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
     const minY = Math.min(yStart, yEnd);
     const maxY = Math.max(yStart, yEnd);
     const half = Math.min(radius, (maxY - minY - 2) / 2);
-    if (half <= 1) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
+    if (half <= 2) return "L " + x.toFixed(2) + " " + yEnd.toFixed(2);
     const cy = Math.max(minY + half, Math.min(maxY - half, contactY));
     const k = half * 0.48;
     const peakX = x + bend;
@@ -2425,43 +2468,95 @@ module.exports = plugin.defineWindow((ctx) => {
       " L " + x.toFixed(2) + " " + yEnd.toFixed(2);
   }
 
-  function bentPanelPath(b) {
-    const w = 100;
-    const h = 100;
-    const r = 1.6;
+  function bentPanelPath(b, w, h) {
+    const pw = Math.max(20, w || 100);
+    const ph = Math.max(20, h || 100);
+    const r = Math.min(7, Math.max(3, Math.min(pw, ph) * 0.1));
+    const hRad = Math.min(52, Math.max(16, pw * 0.34));
+    const vRad = Math.min(48, Math.max(14, ph * 0.44));
     const top = b ? b.top : 0;
     const right = b ? b.right : 0;
     const bottom = b ? b.bottom : 0;
     const left = b ? b.left : 0;
-    const topEdge = loserHorizontalEdge(r, w - r, 0, w * (b ? b.topPos : 0.5), top, 16);
-    const rightEdge = loserVerticalEdge(r, h - r, w, h * (b ? b.rightPos : 0.5), right, 16);
-    const bottomEdge = loserHorizontalEdge(w - r, r, h, w * (b ? b.bottomPos : 0.5), bottom, 16);
-    const leftEdge = loserVerticalEdge(h - r, r, 0, h * (b ? b.leftPos : 0.5), left, 16);
-    return "M " + r + " 0 " + topEdge +
-      " Q " + w + " 0, " + w + " " + r + " " + rightEdge +
-      " Q " + w + " " + h + ", " + (w - r) + " " + h + " " + bottomEdge +
-      " Q 0 " + h + ", 0 " + (h - r) + " " + leftEdge +
-      " Q 0 0, " + r + " 0 Z";
+    const topEdge = loserHorizontalEdge(r, pw - r, 0, pw * (b ? b.topPos : 0.5), top, hRad);
+    const rightEdge = loserVerticalEdge(r, ph - r, pw, ph * (b ? b.rightPos : 0.5), right, vRad);
+    const bottomEdge = loserHorizontalEdge(pw - r, r, ph, pw * (b ? b.bottomPos : 0.5), bottom, hRad);
+    const leftEdge = loserVerticalEdge(ph - r, r, 0, ph * (b ? b.leftPos : 0.5), left, vRad);
+    return "M " + r.toFixed(2) + " 0 " + topEdge +
+      " Q " + pw.toFixed(2) + " 0, " + pw.toFixed(2) + " " + r.toFixed(2) + " " + rightEdge +
+      " Q " + pw.toFixed(2) + " " + ph.toFixed(2) + ", " + (pw - r).toFixed(2) + " " + ph.toFixed(2) + " " + bottomEdge +
+      " Q 0 " + ph.toFixed(2) + ", 0 " + (ph - r).toFixed(2) + " " + leftEdge +
+      " Q 0 0, " + r.toFixed(2) + " 0 Z";
   }
 
-  function bentPanelShapes(b, stroke, gradient) {
-    const path = bentPanelPath(b);
-    const shapes = [];
-    const g = gradient && gradient.length >= 2 ? gradient : [AMO.steelA, AMO.steelB];
+  function bentPanelShapes(b, w, h, stroke, glowInfo) {
+    const pw = Math.max(20, w || 100);
+    const ph = Math.max(20, h || 100);
+    const path = bentPanelPath(b, pw, ph);
+    const shapes = [
+      // Clean matte AMOLED card surface matching Stitch (#0A0A0A resting).
+      {
+        kind: "path",
+        d: path,
+        fill: AMO.card,
+      },
+    ];
+    const hasGlow = glowInfo && glowInfo.prox > 0.03 && glowInfo.color;
+    if (hasGlow) {
+      const prox = Math.min(1.25, glowInfo.prox);
+      const gx = Number(((glowInfo.glowX != null ? glowInfo.glowX : 0.5) * pw).toFixed(1));
+      const gy = Number(((glowInfo.glowY != null ? glowInfo.glowY : 0.5) * ph).toFixed(1));
+      const glowR = Math.min(145, Math.max(68, Math.max(pw, ph) * 0.48));
+      // Clipped radial bloom inside the bent card silhouette (zero bleed outside).
+      shapes.push({
+        kind: "path",
+        d: path,
+        gradient: {
+          kind: "radial",
+          center: [gx, gy],
+          radius: glowR,
+          stops: [
+            { offset: 0, color: blobAlpha(glowInfo.color, Math.min(0.32, 0.24 * prox)) },
+            { offset: 0.45, color: blobAlpha(glowInfo.color, Math.min(0.11, 0.08 * prox)) },
+            { offset: 1, color: blobAlpha(glowInfo.color, 0) },
+          ],
+        },
+      });
+      // Localized 10x10 halftone dot cluster ONLY inside active card near contact point.
+      const step = 10;
+      const dotMaxR = glowR * 0.92;
+      const minX = 6;
+      const maxX = pw - 6;
+      const minY = 6;
+      const maxY = ph - 6;
+      const xStart = Math.max(minX, Math.floor((gx - dotMaxR) / step) * step + 5);
+      const xEnd = Math.min(maxX, gx + dotMaxR);
+      const yStart = Math.max(minY, Math.floor((gy - dotMaxR) / step) * step + 5);
+      const yEnd = Math.min(maxY, gy + dotMaxR);
+      for (let dy = yStart; dy <= yEnd; dy += step) {
+        for (let dx = xStart; dx <= xEnd; dx += step) {
+          const dist = Math.hypot(dx - gx, dy - gy);
+          if (dist < dotMaxR) {
+            const fade = 1 - dist / dotMaxR;
+            const alpha = fade * fade * Math.min(0.62, 0.48 * prox);
+            if (alpha > 0.035) {
+              shapes.push({
+                kind: "circle",
+                center: [Number(dx.toFixed(1)), Number(dy.toFixed(1))],
+                radius: 1.05,
+                fill: blobAlpha(glowInfo.color, alpha),
+              });
+            }
+          }
+        }
+      }
+    }
+    // Crisp 1px bent outline (aspect-accurate in pixel viewBox).
     shapes.push({
       kind: "path",
       d: path,
-      gradient: {
-        kind: "linear",
-        from: [0, 0],
-        to: [0, 100],
-        stops: [
-          { offset: 0, color: g[0] },
-          { offset: 1, color: g[1] },
-        ],
-      },
       stroke: stroke || AMO.line,
-      strokeWidth: 0.42,
+      strokeWidth: hasGlow ? 1.15 : 1.0,
       join: "round",
     });
     return shapes;
@@ -2469,15 +2564,18 @@ module.exports = plugin.defineWindow((ctx) => {
 
   function amoCard(key, children, extra) {
     const e = extra || {};
-    if (e.bends) {
-      const bends = e.bends;
+    const glow = e.glow;
+    if (e.bends || (glow && glow.bends)) {
+      const bends = e.bends || glow.bends;
+      const w = (glow && glow.w) || Math.max(80, PANEL_W - 20);
+      const h = (glow && glow.h) || 80;
       const bg = ui.canvas({
         key: key + "-bent-bg",
         w: "full",
         h: "full",
         pin: { left: 0, top: 0, right: 0, bottom: 0 },
-        viewBox: [100, 100],
-        shapes: bentPanelShapes(bends, e.border || AMO.line, e.gradient),
+        viewBox: [w, h],
+        shapes: bentPanelShapes(bends, w, h, e.border || AMO.line, glow),
         role: "presentation",
       });
       return ui.box(
@@ -2497,13 +2595,11 @@ module.exports = plugin.defineWindow((ctx) => {
       key,
       gap: 6,
       pad: 8,
-      gradient: [AMO.steelA, AMO.steelB],
-      angle: 180,
+      fill: AMO.card,
       border: AMO.line,
+      radius: e.radius != null ? e.radius : 8,
       ...e,
     };
-    if (!e.corners) props.radius = e.radius != null ? e.radius : 11;
-    else delete props.radius;
     return ui.col(props, children);
   }
 
@@ -2569,56 +2665,61 @@ module.exports = plugin.defineWindow((ctx) => {
   const panelBendState = {};
 
   function panelGlow(key, y0, y1, roster, mode, xLArg, xRArg) {
-    const f = PANEL_H / 820;
     const xL = xLArg != null ? xLArg : 10;
     const xR = xRArg != null ? xRArg : Math.max(xL + 20, PANEL_W - 10);
-    const yT = y0 * f;
-    const yB = y1 * f;
+    const yT = y0;
+    const yB = y1;
+    const w = Math.max(40, Math.round(xR - xL));
+    const h = Math.max(36, Math.round(yB - yT));
+    const amp = Math.min(16, Math.max(7, Math.min(w, h) * 0.19));
     let best = 0;
-    let color = AMO.line;
+    let color = null;
     let ox = 0;
     let oy = 0;
     let rot = 0;
     let tTop = 0, tRight = 0, tBottom = 0, tLeft = 0;
     let tTopPos = 0.5, tRightPos = 0.5, tBottomPos = 0.5, tLeftPos = 0.5;
+    let tGlowX = 0.5, tGlowY = 0.5;
 
     roster.forEach((b) => {
       if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
       const xOut = b.x < xL ? xL - b.x : b.x > xR ? b.x - xR : 0;
       const yOut = b.y < yT ? yT - b.y : b.y > yB ? b.y - yB : 0;
       const dRect = Math.hypot(xOut, yOut);
-      const dTop = Math.abs(b.y - yT) + xOut * 0.4;
-      const dBottom = Math.abs(b.y - yB) + xOut * 0.4;
-      const dLeft = Math.abs(b.x - xL) + yOut * 0.4;
-      const dRight = Math.abs(b.x - xR) + yOut * 0.4;
+      const dTop = Math.abs(b.y - yT) + xOut * 0.45;
+      const dBottom = Math.abs(b.y - yB) + xOut * 0.45;
+      const dLeft = Math.abs(b.x - xL) + yOut * 0.45;
+      const dRight = Math.abs(b.x - xR) + yOut * 0.45;
       const minD = Math.min(dRect, dTop, dBottom, dLeft, dRight);
-      if (minD < 70) {
-        const stuckBoost = String(b.state) === "error" ? 1.25 : 0.95;
-        const prox = Math.max(0, 1 - minD / 70) * stuckBoost;
+      if (minD < 68) {
+        const stuckBoost = String(b.state) === "error" ? 1.25 : 1.0;
+        const prox = Math.max(0, 1 - minD / 68) * stuckBoost;
         if (prox > best) {
           best = prox;
           const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
           color = st.base;
           const cyMid = (yT + yB) / 2;
           const ny = Math.max(-1, Math.min(1, (b.y - cyMid) / Math.max(1, (yB - yT) / 2)));
-          const nx = b.x < PANEL_W / 2 ? -1 : 1;
-          ox = -nx * 8 * prox;
-          oy = -ny * 5 * prox;
-          rot = nx * 1.4 * prox;
-          const relX = Math.max(0.12, Math.min(0.88, (b.x - xL) / Math.max(1, xR - xL)));
-          const relY = Math.max(0.12, Math.min(0.88, (b.y - yT) / Math.max(1, yB - yT)));
+          const nx = b.x < (xL + xR) / 2 ? -1 : 1;
+          ox = -nx * 3.5 * prox;
+          oy = -ny * 2.5 * prox;
+          rot = nx * 0.65 * prox;
+          const relX = Math.max(0.08, Math.min(0.92, (b.x - xL) / Math.max(1, xR - xL)));
+          const relY = Math.max(0.08, Math.min(0.92, (b.y - yT) / Math.max(1, yB - yT)));
+          tGlowX = relX;
+          tGlowY = relY;
           tTop = 0; tRight = 0; tBottom = 0; tLeft = 0;
           if (minD === dTop) {
-            tTop = (b.y < yT ? 1 : -0.85) * 10 * prox;
+            tTop = (b.y < yT ? 1 : -0.8) * amp * prox;
             tTopPos = relX;
           } else if (minD === dBottom) {
-            tBottom = (b.y > yB ? -1 : 0.85) * 10 * prox;
+            tBottom = (b.y > yB ? -1 : 0.8) * amp * prox;
             tBottomPos = relX;
           } else if (minD === dLeft) {
-            tLeft = (b.x < xL ? 1 : -0.85) * 7 * prox;
+            tLeft = (b.x < xL ? 1 : -0.8) * amp * prox;
             tLeftPos = relY;
           } else if (minD === dRight) {
-            tRight = (b.x > xR ? -1 : 0.85) * 7 * prox;
+            tRight = (b.x > xR ? -1 : 0.8) * amp * prox;
             tRightPos = relY;
           }
         }
@@ -2628,45 +2729,59 @@ module.exports = plugin.defineWindow((ctx) => {
     let ps = panelBendState[key];
     const now = Date.now();
     if (!ps) {
-      ps = { top: 0, topVel: 0, topPos: 0.5, right: 0, rightVel: 0, rightPos: 0.5, bottom: 0, bottomVel: 0, bottomPos: 0.5, left: 0, leftVel: 0, leftPos: 0.5, last: now };
+      ps = {
+        top: 0, topVel: 0, topPos: 0.5,
+        right: 0, rightVel: 0, rightPos: 0.5,
+        bottom: 0, bottomVel: 0, bottomPos: 0.5,
+        left: 0, leftVel: 0, leftPos: 0.5,
+        glowX: 0.5, glowY: 0.5,
+        last: now,
+      };
       panelBendState[key] = ps;
     }
-    const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
-    ps.last = now;
-    const stiff = Math.min(0.5, 0.22 * dt);
-    const damp = Math.pow(0.72, dt);
-    ps.topVel = (ps.topVel + (tTop - ps.top) * stiff) * damp;
-    ps.top += ps.topVel;
-    ps.rightVel = (ps.rightVel + (tRight - ps.right) * stiff) * damp;
-    ps.right += ps.rightVel;
-    ps.bottomVel = (ps.bottomVel + (tBottom - ps.bottom) * stiff) * damp;
-    ps.bottom += ps.bottomVel;
-    ps.leftVel = (ps.leftVel + (tLeft - ps.left) * stiff) * damp;
-    ps.left += ps.leftVel;
-    ps.topPos += (tTopPos - ps.topPos) * Math.min(0.6, 0.22 * dt);
-    ps.rightPos += (tRightPos - ps.rightPos) * Math.min(0.6, 0.22 * dt);
-    ps.bottomPos += (tBottomPos - ps.bottomPos) * Math.min(0.6, 0.22 * dt);
-    ps.leftPos += (tLeftPos - ps.leftPos) * Math.min(0.6, 0.22 * dt);
+    if (!reducedMotion && !paused) {
+      const dt = Math.max(0.2, Math.min(3, (now - ps.last) / 16.7 || 1));
+      ps.last = now;
+      const stiff = Math.min(0.5, 0.22 * dt);
+      const damp = Math.pow(0.72, dt);
+      ps.topVel = (ps.topVel + (tTop - ps.top) * stiff) * damp;
+      ps.top += ps.topVel;
+      ps.rightVel = (ps.rightVel + (tRight - ps.right) * stiff) * damp;
+      ps.right += ps.rightVel;
+      ps.bottomVel = (ps.bottomVel + (tBottom - ps.bottom) * stiff) * damp;
+      ps.bottom += ps.bottomVel;
+      ps.leftVel = (ps.leftVel + (tLeft - ps.left) * stiff) * damp;
+      ps.left += ps.leftVel;
+      const lerpP = Math.min(0.6, 0.24 * dt);
+      ps.topPos += (tTopPos - ps.topPos) * lerpP;
+      ps.rightPos += (tRightPos - ps.rightPos) * lerpP;
+      ps.bottomPos += (tBottomPos - ps.bottomPos) * lerpP;
+      ps.leftPos += (tLeftPos - ps.leftPos) * lerpP;
+      ps.glowX += (tGlowX - ps.glowX) * lerpP;
+      ps.glowY += (tGlowY - ps.glowY) * lerpP;
+    }
 
     const active = best > 0.03;
     return {
-      border: active ? blobAlpha(color, 0.45 + best * 0.5) : undefined,
-      gradient: active
-        ? [mixHex(AMO.steelA, color, 0.22 * best), mixHex(AMO.steelB, color, 0.08 * best)]
-        : undefined,
+      w,
+      h,
+      color: color || AMO.line,
+      glowX: Number(ps.glowX.toFixed(3)),
+      glowY: Number(ps.glowY.toFixed(3)),
+      border: active && color ? blobAlpha(color, 0.30 + Math.min(0.6, best * 0.58)) : undefined,
       fill: AMO.card,
       offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: active ? 1 + 0.035 * best : 1,
+      scale: active ? 1 + 0.015 * best : 1,
       rotate: active ? Number(rot.toFixed(2)) : 0,
       bends: {
         top: Number(ps.top.toFixed(2)),
         right: Number(ps.right.toFixed(2)),
         bottom: Number(ps.bottom.toFixed(2)),
         left: Number(ps.left.toFixed(2)),
-        topPos: ps.topPos,
-        rightPos: ps.rightPos,
-        bottomPos: ps.bottomPos,
-        leftPos: ps.leftPos,
+        topPos: Number(ps.topPos.toFixed(3)),
+        rightPos: Number(ps.rightPos.toFixed(3)),
+        bottomPos: Number(ps.bottomPos.toFixed(3)),
+        leftPos: Number(ps.leftPos.toFixed(3)),
       },
       prox: best,
     };
@@ -2735,15 +2850,24 @@ module.exports = plugin.defineWindow((ctx) => {
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
 
-    const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center", px: 8, py: 6, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 8 }, [
+    const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center", py: 2 }, [
       ui.canvas({ key: "sb-amo-logo", w: 20, h: 20, viewBox: [20, 20], shapes: logoShapes(AMO.amber), role: "presentation" }),
-      ui.text("Swarm Board", { key: "sb-amo-title", size: 19, weight: 650, color: "#FFFFFF", grow: 1 }),
+      ui.text("Swarm Board", { key: "sb-amo-title", size: 19, weight: 700, color: "#FFFFFF", grow: 1 }),
       ui.row(
-        { key: "sb-amo-status-pill", gap: 5, align: "center", px: 8, py: 2, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: cfg.pillBorder, radius: 6 },
+        { key: "sb-amo-status-pill", gap: 6, align: "center", px: 9, py: 3, fill: cfg.pillBg || "#0A0A0A", border: cfg.pillBorder, radius: 6 },
         [
           ui.box(
-            { key: "sb-amo-status-ring", w: 10, h: 10, radius: 5, border: blobAlpha(cfg.color, 0.55), align: "center", justify: "center" },
-            [ui.box({ key: "sb-amo-status-dot", w: 5, h: 5, radius: 3, fill: cfg.color })],
+            {
+              key: "sb-amo-status-ring",
+              w: 11,
+              h: 11,
+              radius: 6,
+              fill: mode === "working" || mode === "error" ? blobAlpha(cfg.color, 0.22) : undefined,
+              border: mode === "working" || mode === "error" ? blobAlpha(cfg.color, 0.55) : undefined,
+              align: "center",
+              justify: "center",
+            },
+            [ui.box({ key: "sb-amo-status-dot", w: 6, h: 6, radius: 3, fill: cfg.color })],
           ),
           ui.text(cfg.status, { key: "sb-amo-status-text", size: 11, weight: 650, color: cfg.color }),
         ],
@@ -2753,15 +2877,17 @@ module.exports = plugin.defineWindow((ctx) => {
     const memberCount = hasBoard ? members.length : roster.length;
     const statW = Math.max(60, (PANEL_W - 20 - 18) / 4);
     const statDefs = [
-      ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, undefined],
-      ["sb-amo-stat-posts", "POSTS", posts.length, undefined, undefined],
-      ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined],
-      ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined],
+      ["sb-amo-stat-members", "MEMBERS", memberCount, undefined, mode === "idle" ? AMO.amber : undefined, "outline-pair"],
+      ["sb-amo-stat-posts", "POSTS", posts.length, undefined, undefined, "speech-bubble"],
+      ["sb-amo-stat-tasks", "TASKS", doneTasks + "/" + tasks.length, mode === "error" ? AMO.red : undefined, mode === "error" ? AMO.red : undefined, "circle-check"],
+      ["sb-amo-stat-claims", "CLAIMS", claims.length, undefined, undefined, "flag"],
     ];
+    const statsY0 = 46;
+    const statsY1 = 98;
     const stats = ui.row({ key: "sb-amo-stats", w: "full", gap: 6 }, statDefs.map((d, idx) => {
       const xL = 10 + idx * (statW + 6);
-      const glow = panelGlow("stat-" + idx, 52, 104, panelRoster, mode, xL, xL + statW);
-      return amoStatTile(d[0], d[1], d[2], d[3], d[4], glow.bends, glow.border || AMO.line, glow.gradient, glow);
+      const glow = panelGlow("stat-" + idx, statsY0, statsY1, panelRoster, mode, xL, xL + statW);
+      return amoStatTile(d[0], d[1], d[2], d[3], d[4], glow, d[5]);
     }));
 
     const hubSub =
@@ -2774,14 +2900,35 @@ module.exports = plugin.defineWindow((ctx) => {
             : "active // " + workingCount + " working";
 
     const rawBubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
-    const bubble = rawBubble && (rawBubble.index == null || panelRoster.some((b) => b._idx === rawBubble.index)) ? rawBubble : null;
-    const bubbleRow = bubble
-      ? ui.row({ key: "sb-amo-bubble", w: "full", justify: "center" }, [
-          ui.row({ key: "sb-amo-bubble-pill", gap: 4, align: "center", px: 8, py: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line2, radius: 12 }, [
-            ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
-            ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
-          ]),
-        ])
+    const bubbleBlob = rawBubble
+      ? panelRoster.find((b) => rawBubble.index == null || b._idx === rawBubble.index) || null
+      : null;
+    const bubble = rawBubble && (rawBubble.index == null || !!bubbleBlob) ? rawBubble : null;
+    const pinnedBubble = bubble
+      ? (() => {
+          const bx = bubbleBlob && Number.isFinite(bubbleBlob.x) ? bubbleBlob.x : PANEL_W / 2;
+          const by = bubbleBlob && Number.isFinite(bubbleBlob.y) ? bubbleBlob.y : 165;
+          const left = Math.max(8, Math.min(PANEL_W - 190, Math.round(bx - 80)));
+          const top = Math.max(8, Math.min(PANEL_H - 44, Math.round(by - 58)));
+          return ui.row(
+            {
+              key: "sb-amo-bubble-pill",
+              pin: { left, top },
+              gap: 5,
+              align: "center",
+              px: 9,
+              py: 4,
+              fill: "#0D0D0F",
+              border: blobAlpha(cfg.color, 0.55),
+              radius: 12,
+              role: "presentation",
+            },
+            [
+              ui.box({ key: "sb-amo-bubble-dot", w: 5, h: 5, radius: 3, fill: cfg.color }),
+              ui.text(roleTitle(bubble.role) + ": " + bubble.text, { key: "sb-amo-bubble-text", size: 10, weight: 650, color: AMO.text }),
+            ],
+          );
+        })()
       : null;
 
     const hubHeader = ui.row({ key: "sb-amo-hub-head", w: "full", gap: 5, align: "center", wrap: true }, [
@@ -2790,29 +2937,60 @@ module.exports = plugin.defineWindow((ctx) => {
         paused = !paused;
         blobPhysics.last = 0;
         notifyPanelChanged();
-      }),
+      }, { fill: AMO.btn, gradient: undefined }),
       smallDarkBtn("sb-amo-sim", cfg.action, () => {
         if (mode === "error") poll();
         triggerAllBlobs();
         notifyPanelChanged();
-      }),
+      }, { fill: AMO.btn, gradient: undefined, border: blobAlpha(cfg.color, 0.35) }),
       ui.text(hubSub, { key: "sb-amo-hub-count", size: 10, weight: 650, color: cfg.color, tabular: true }),
     ]);
 
+    const hubWellW = Math.max(180, PANEL_W - 36);
+    const hubWellH = 94;
+    const hubInnerW = Math.min(188, hubWellW - 44);
+    const hubInnerH = 66;
+    const hubDashed = ui.canvas({
+      key: "sb-amo-hub-dashed",
+      w: hubInnerW,
+      h: hubInnerH,
+      viewBox: [hubInnerW, hubInnerH],
+      role: "presentation",
+      pin: { left: Math.round((hubWellW - hubInnerW) / 2), top: Math.round((hubWellH - hubInnerH) / 2) },
+      shapes: [
+        {
+          kind: "rect",
+          rect: [1, 1, hubInnerW - 2, hubInnerH - 2],
+          radius: 9,
+          gradient: {
+            kind: "radial",
+            center: [hubInnerW / 2, hubInnerH / 2],
+            radius: hubInnerW * 0.58,
+            stops: [
+              { offset: 0, color: blobAlpha(cfg.color, 0.11) },
+              { offset: 1, color: blobAlpha(cfg.color, 0) },
+            ],
+          },
+          stroke: blobAlpha(cfg.color, 0.42),
+          strokeWidth: 1,
+          dash: [4, 3],
+        },
+      ],
+    });
     const hubCenter = ui.box(
       {
         key: "sb-amo-hub-center",
         w: "full",
-        h: 86,
+        h: hubWellH,
         align: "center",
         justify: "center",
-        gradient: [AMO.steelA, AMO.steelB],
-        angle: 180,
-        border: blobAlpha(cfg.color, 0.45),
-        radius: 10,
+        fill: AMO.card2,
+        border: "#161618",
+        radius: 6,
       },
       [
-        ui.col({ key: "sb-amo-hub-center-inner", gap: 2, align: "center", justify: "center" }, [
+        hubDashed,
+        ui.col({ key: "sb-amo-hub-center-inner", gap: 3, align: "center", justify: "center" }, [
           ui.row({ key: "sb-amo-hub-title-row", gap: 5, align: "center" }, [
             ui.box({ key: "sb-amo-hub-dot", w: 6, h: 6, radius: 3, fill: cfg.color }),
             ui.text("WORK HUB", { key: "sb-amo-hub-title", size: 10, weight: 750, color: cfg.color }),
@@ -2832,18 +3010,19 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
-    const workGlow = panelGlow("workhub", 90, 245, panelRoster, mode);
-    const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
-      border: mode === "error" ? blobAlpha(AMO.red, 0.45) : workGlow.border || AMO.line,
-      fill: AMO.card,
+    const workY0 = statsY1 + 6;
+    const workH = 152;
+    const workY1 = workY0 + workH;
+    const workGlow = panelGlow("workhub", workY0, workY1, panelRoster, mode);
+    const workHub = amoCard("sb-amo-workhub", [hubHeader, hubCenter, legend].filter(Boolean), {
+      border: mode === "error" ? blobAlpha(AMO.red, 0.5) : workGlow.border || AMO.line,
+      glow: workGlow,
       offset: workGlow.offset,
       scale: workGlow.scale,
       rotate: workGlow.rotate,
-      corners: workGlow.corners,
-      gradient: workGlow.gradient,
       bends: workGlow.bends,
-      gap: 5,
-      pad: 7,
+      gap: 6,
+      pad: 8,
     });
 
     const objectiveLabel = mode === "error" ? "OBJECTIVE // BLOCKED" : "OBJECTIVE";
@@ -2862,7 +3041,10 @@ module.exports = plugin.defineWindow((ctx) => {
           ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
           : null;
 
-    const objGlow = panelGlow("objective", 250, 315, panelRoster, mode);
+    const objY0 = workY1 + 6;
+    const objH = objectiveText.length > 64 ? 72 : 58;
+    const objY1 = objY0 + objH;
+    const objGlow = panelGlow("objective", objY0, objY1, panelRoster, mode);
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -2870,18 +3052,17 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text(objectiveLabel, { key: "sb-amo-obj-label", size: 10, weight: 700, color: mode === "error" ? AMO.red : AMO.dim, grow: 1 }),
           objectiveBadge,
         ]),
-        ui.text(objectiveText, { key: "sb-amo-obj-text", size: 13, weight: 400, color: mode === "idle" ? AMO.dim : "#E5E7EB", wrap: true }),
+        ui.text(objectiveText, { key: "sb-amo-obj-text", size: 12, weight: 400, color: mode === "idle" ? AMO.dim : "#E5E7EB", wrap: true }),
       ],
       {
         border: mode === "error" ? blobAlpha(AMO.red, 0.5) : objGlow.border || AMO.line,
-        fill: AMO.card,
+        glow: objGlow,
         offset: objGlow.offset,
         scale: objGlow.scale,
         rotate: objGlow.rotate,
-        corners: objGlow.corners,
-        gradient: objGlow.gradient,
         bends: objGlow.bends,
         gap: 4,
+        pad: 8,
       },
     );
 
@@ -2889,7 +3070,7 @@ module.exports = plugin.defineWindow((ctx) => {
     const compactChips = roster.map((b) => {
       const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
       return ui.row(
-        { key: "sb-amo-member-" + b.name, gap: 5, align: "center", pad: 3, px: 7, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 },
+        { key: "sb-amo-member-" + b.name, gap: 5, align: "center", pad: 3, px: 6, fill: "#0F0F10", border: AMO.line, radius: 5 },
         [
           ui.box(
             { key: "sb-amo-member-avatar-" + b.name, w: 20, h: 20, radius: 3, fill: st.base, align: "center", justify: "center" },
@@ -2904,14 +3085,14 @@ module.exports = plugin.defineWindow((ctx) => {
     const memberDetail = membersExpanded
       ? roster.map((b) => {
           const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
-          return ui.row({ key: "sb-amo-member-detail-" + b.name, w: "full", gap: 6, align: "center", pad: 5, px: 8, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 }, [
+          return ui.row({ key: "sb-amo-member-detail-" + b.name, w: "full", gap: 6, align: "center", pad: 5, px: 8, fill: "#0F0F10", border: AMO.line, radius: 5 }, [
             ui.box({ key: "sb-amo-md-avatar-" + b.name, w: 24, h: 24, radius: 4, fill: st.base, align: "center", justify: "center" }, [
               ui.text(roleInitials(b.role), { key: "sb-amo-md-initials-" + b.name, size: 9, weight: 750, color: "#000000" }),
             ]),
             ui.col({ key: "sb-amo-md-info-" + b.name, gap: 0, grow: 1, minW: 0 }, [
               ui.row({ key: "sb-amo-md-top-" + b.name, gap: 5, align: "center" }, [
                 ui.text(roleTitle(b.role), { key: "sb-amo-md-role-" + b.name, size: 12, weight: 650, color: "#FFFFFF", grow: 1 }),
-                ui.row({ key: "sb-amo-md-state-pill-" + b.name, gap: 4, align: "center", pad: 1, px: 5, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: blobAlpha(st.base, 0.35), radius: 4 }, [
+                ui.row({ key: "sb-amo-md-state-pill-" + b.name, gap: 4, align: "center", pad: 1, px: 5, fill: "#0A0A0B", border: blobAlpha(st.base, 0.35), radius: 4 }, [
                   ui.box({ key: "sb-amo-md-state-dot-" + b.name, w: 5, h: 5, radius: 3, fill: st.base }),
                   ui.text(String(b.state).toLowerCase(), { key: "sb-amo-md-state-" + b.name, size: 9, weight: 650, color: st.base }),
                 ]),
@@ -2927,22 +3108,25 @@ module.exports = plugin.defineWindow((ctx) => {
         })
       : [];
 
-    const membersBody = membersExpanded ? memberDetail : [ui.box({ key: "sb-amo-member-box", w: "full", pad: 6, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, radius: 5 }, [
+    const membersBody = membersExpanded ? memberDetail : [ui.box({ key: "sb-amo-member-box", w: "full", pad: 6, fill: AMO.card2, border: "#18181A", radius: 6 }, [
       ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips),
     ])];
 
-    const memGlow = panelGlow("members", 320, 435, panelRoster, mode);
+    const memY0 = objY1 + 6;
+    const memH = membersExpanded ? Math.min(240, 36 + roster.length * 40) : Math.max(82, 46 + Math.ceil(roster.length / 4) * 32);
+    const memY1 = memY0 + memH;
+    const memGlow = panelGlow("members", memY0, memY1, panelRoster, mode);
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("MEMBERS", { key: "sb-amo-members-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
         ui.text(blobCounts(roster, mode), { key: "sb-amo-members-meta", size: 10, weight: 500, color: AMO.dim }),
-        smallDarkBtn("sb-amo-members-toggle", membersExpanded ? "▴" : "▾", () => {
+        smallDarkBtn("sb-amo-members-toggle", membersExpanded ? "▴" : (typeof ui.icon === "function" ? ui.icon("chevron-down", { key: "sb-amo-mem-chev", size: 10, color: AMO.dim }) : "▾"), () => {
           membersExpanded = !membersExpanded;
           notifyPanelChanged();
-        }, { px: 4, py: 1 }),
+        }, { px: 5, py: 2, fill: AMO.btn, gradient: undefined }),
       ]),
       ...membersBody,
-    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, gradient: memGlow.gradient, bends: memGlow.bends, pad: 8, gap: 5 });
+    ], { border: memGlow.border || AMO.line, glow: memGlow, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, bends: memGlow.bends, pad: 8, gap: 5 });
 
     // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
@@ -2958,8 +3142,7 @@ module.exports = plugin.defineWindow((ctx) => {
           align: "center",
           pad: 4,
           px: 7,
-          gradient: [AMO.steelA, AMO.steelB],
-          angle: 180,
+          fill: "#0F0F10",
           radius: 5,
           border: isBlocked ? blobAlpha(AMO.red, 0.45) : AMO.line,
         },
@@ -2975,7 +3158,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const st = String(t.status || "").toLowerCase();
       const isBlocked = ["blocked", "failed", "error"].includes(st);
       const tone = isBlocked ? AMO.red : st === "done" ? AMO.mint : st === "assigned" ? AMO.amber : AMO.violet;
-      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: blobAlpha(tone, 0.35), radius: 4 }, [
+      return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, fill: "#0F0F10", border: blobAlpha(tone, 0.35), radius: 4 }, [
         ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
         ui.text(String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
       ]);
@@ -2983,50 +3166,62 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const tasksBody = tasksExpanded
       ? [...(taskRows.length ? taskRows : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })])]
-      : [ui.box({ key: "sb-amo-tasks-box", w: "full", pad: 6, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, radius: 5 }, [
+      : [ui.box({ key: "sb-amo-tasks-box", w: "full", pad: 6, fill: AMO.card2, border: "#18181A", radius: 6 }, [
           ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
         ])];
 
-    const taskGlow = panelGlow("tasks", 440, 530, panelRoster, mode);
+    const taskY0 = memY1 + 6;
+    const taskH = tasksExpanded ? Math.min(240, 50 + Math.max(1, tasks.slice(0, 10).length) * 28) : 70;
+    const taskY1 = taskY0 + taskH;
+    const taskGlow = panelGlow("tasks", taskY0, taskY1, panelRoster, mode);
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
         ui.row({ key: "sb-amo-tasks-head", w: "full", gap: 6, align: "center" }, [
           ui.text("TASKS", { key: "sb-amo-tasks-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
           ui.text(doneTasks + " of " + tasks.length + " done", { key: "sb-amo-tasks-meta", size: 11, weight: 600, color: mode === "error" ? AMO.red : AMO.mint, tabular: true }),
-          smallDarkBtn("sb-amo-tasks-toggle", tasksExpanded ? "▴" : "▾", () => {
+          smallDarkBtn("sb-amo-tasks-toggle", tasksExpanded ? "▴" : (typeof ui.icon === "function" ? ui.icon("chevron-down", { key: "sb-amo-task-chev", size: 10, color: AMO.dim }) : "▾"), () => {
             tasksExpanded = !tasksExpanded;
             notifyPanelChanged();
-          }, { px: 4, py: 1 }),
+          }, { px: 5, py: 2, fill: AMO.btn, gradient: undefined }),
         ]),
         ...(tasksExpanded
-          ? [ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line }, [
+          ? [ui.box({ key: "sb-amo-task-track", w: "full", h: 6, radius: 3, fill: AMO.card2, border: AMO.line }, [
               ui.box({ key: "sb-amo-task-fill", w: progressPct + "%", h: 4, radius: 2, fill: mode === "error" ? AMO.red : mode === "completed" ? AMO.mint : AMO.emerald }),
             ])]
           : []),
         ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, gradient: taskGlow.gradient, bends: taskGlow.bends, gap: 5, pad: 8 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, glow: taskGlow, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, bends: taskGlow.bends, gap: 5, pad: 8 },
     );
 
     // Recent posts (last 3).
     const recent = posts.slice(-3).reverse();
-    const postRows = recent.map((p) => {
+    const postRows = [];
+    recent.forEach((p, idx) => {
       const kind = String(p.kind || "").toLowerCase();
       const tone = kind === "done" || kind === "verdict" ? AMO.mint : kind === "alert" ? AMO.red : AMO.amber;
       const stamp = fmtTime(p.createdAt);
-      return ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", pad: 5, px: 7, gradient: [AMO.steelA, AMO.steelB], angle: 180, border: AMO.line, radius: 5 }, [
-        ui.box({ key: "sb-amo-post-seq-badge-" + p.boardSeq, px: 5, py: 1, fill: blobAlpha(tone, 0.15), border: blobAlpha(tone, 0.35), radius: 3 }, [
-          ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
+      if (idx > 0) {
+        postRows.push(ui.box({ key: "sb-amo-post-div-" + p.boardSeq, w: "full", h: 1, fill: "#18181A" }));
+      }
+      postRows.push(
+        ui.row({ key: "sb-amo-post-" + p.boardSeq, w: "full", gap: 7, align: "center", py: 5, px: 7 }, [
+          ui.box({ key: "sb-amo-post-seq-badge-" + p.boardSeq, px: 5, py: 1, fill: blobAlpha(tone, 0.14), border: blobAlpha(tone, 0.35), radius: 3 }, [
+            ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
+          ]),
+          ui.col({ key: "sb-amo-post-col-" + p.boardSeq, gap: 1, grow: 1, minW: 0 }, [
+            ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
+            ui.text("@" + p.authorName + " · " + kind + (stamp ? " · " + stamp : ""), { key: "sb-amo-post-meta-" + p.boardSeq, size: 9, color: AMO.muted, wrap: true }),
+          ]),
         ]),
-        ui.col({ key: "sb-amo-post-col-" + p.boardSeq, gap: 0, grow: 1, minW: 0 }, [
-          ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
-          ui.text("@" + p.authorName + " · " + kind + (stamp ? " · " + stamp : ""), { key: "sb-amo-post-meta-" + p.boardSeq, size: 9, color: AMO.muted, wrap: true }),
-        ]),
-      ]);
+      );
     });
 
-    const postGlow = panelGlow("posts", 535, 670, panelRoster, mode);
+    const postY0 = taskY1 + 6;
+    const postH = recent.length ? Math.min(180, 38 + recent.length * 42) : 78;
+    const postY1 = postY0 + postH;
+    const postGlow = panelGlow("posts", postY0, postY1, panelRoster, mode);
     const postsCard = amoCard(
       "sb-amo-posts",
       [
@@ -3034,11 +3229,13 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text("RECENT POSTS", { key: "sb-amo-posts-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
           mode === "error" ? ui.text("error log", { key: "sb-amo-posts-meta", size: 9, color: AMO.red }) : null,
         ]),
-        ...(postRows.length ? postRows : [ui.box({ key: "sb-amo-posts-empty-box", w: "full", pad: 8, gradient: [AMO.steelB, "#050608"], angle: 180, border: AMO.line, align: "center", radius: 5 }, [
-          ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
-        ])]),
+        postRows.length
+          ? ui.col({ key: "sb-amo-posts-well", w: "full", fill: AMO.card2, border: "#18181A", radius: 6, gap: 0 }, postRows)
+          : ui.box({ key: "sb-amo-posts-empty-box", w: "full", pad: 10, fill: AMO.card2, border: "#18181A", align: "center", radius: 6 }, [
+              ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
+            ]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, gradient: postGlow.gradient, bends: postGlow.bends, gap: 5, pad: 8 },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, glow: postGlow, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, bends: postGlow.bends, gap: 5, pad: 8 },
     );
 
     const resetRefresh = () => {
@@ -3062,14 +3259,25 @@ module.exports = plugin.defineWindow((ctx) => {
     };
 
     const footerActions = ui.row({ key: "sb-amo-actions", w: "full", gap: 6, align: "center" }, [
-      ui.row({ key: "sb-amo-primary-btn", gap: 5, align: "center", justify: "center", pad: 5, px: 10, gradient: mode === "error" ? ["#F45B5B", "#B91C1C"] : ["#F8B84A", "#D68A12"], angle: 180, border: mode === "error" ? "#FF8A8A" : "#FFD480", radius: 5, grow: 1, onPress: primaryPress }, [
+      ui.row({ key: "sb-amo-primary-btn", gap: 6, align: "center", justify: "center", pad: 6, px: 10, fill: mode === "error" ? AMO.red : AMO.amber, border: mode === "error" ? "#FCA5A5" : "#FBBF24", radius: 6, grow: 1, onPress: primaryPress }, [
+        typeof ui.icon === "function"
+          ? ui.icon(mode === "error" ? "refresh" : "square-arrow-top-right", { key: "sb-amo-primary-icon", size: 12, color: "#000000" })
+          : null,
         ui.text(cfg.primary, { key: "sb-amo-primary-text", size: 12, weight: 750, color: "#000000" }),
       ]),
-      smallDarkBtn("sb-amo-refresh-btn", "Refresh", resetRefresh, { pad: 5, px: 10, radius: 4, py: 5 }),
+      smallDarkBtn(
+        "sb-amo-refresh-btn",
+        ui.row({ key: "sb-amo-refresh-row", gap: 5, align: "center" }, [
+          typeof ui.icon === "function" ? ui.icon("refresh", { key: "sb-amo-refresh-icon", size: 11, color: AMO.text }) : null,
+          ui.text("Refresh", { key: "sb-amo-refresh-text", size: 11, weight: 650, color: AMO.text }),
+        ]),
+        resetRefresh,
+        { pad: 6, px: 10, radius: 6, py: 6, fill: AMO.btn, gradient: undefined, border: AMO.line2 },
+      ),
       smallDarkBtn("sb-amo-web-btn", "Web", () => {
         preferNative = false;
         notifyPanelChanged();
-      }, { pad: 5, px: 10, radius: 4, py: 5 }),
+      }, { pad: 6, px: 9, radius: 6, py: 6, fill: AMO.btn, gradient: undefined, border: AMO.line }),
     ]);
 
     const content = ui.col({ key: "sb-amo-content", w: "full", gap: 6, pad: 10, fill: "#00000000" }, [
@@ -3131,6 +3339,35 @@ module.exports = plugin.defineWindow((ctx) => {
       });
     });
 
+    const blobBadges = panelRoster.map((b, i) => {
+      const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
+      const x = Number.isFinite(b.x) ? b.x : 0;
+      const y = Number.isFinite(b.y) ? b.y : 0;
+      if (x < -16 || x > PANEL_W + 16 || y < -16 || y > PANEL_H + 16) return null;
+      const st = BLOB_STYLE[b.state] || BLOB_STYLE.waiting;
+      const scale = (globalIdx === 6 ? 0.92 : 0.98) * (Number.isFinite(b.depthScale) ? b.depthScale : 1);
+      return ui.box(
+        {
+          key: "sb-blob-badge-" + globalIdx,
+          px: 4,
+          py: 1,
+          pin: { left: Math.round(x - 10), top: Math.round(y + 20 * scale) },
+          fill: "#0A0A0B",
+          border: blobAlpha(st.base, 0.45),
+          radius: 3,
+          role: "presentation",
+        },
+        [
+          ui.text(roleInitials(b.role), {
+            key: "sb-blob-badge-text-" + globalIdx,
+            size: 8,
+            weight: 750,
+            color: st.hi,
+          }),
+        ],
+      );
+    }).filter(Boolean);
+
     return ui.box(
       {
         key: "sb-amo-root",
@@ -3138,7 +3375,7 @@ module.exports = plugin.defineWindow((ctx) => {
         h: "full",
         fill: AMO.bg,
       },
-      [backCanvas, content, frontCanvas, ...hitTargets],
+      [backCanvas, content, frontCanvas, ...blobBadges, pinnedBubble, ...hitTargets].filter(Boolean),
     );
   }
 
