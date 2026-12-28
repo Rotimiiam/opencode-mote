@@ -10,68 +10,165 @@ function createEmbed(S) {
     }
   }
 
+  const DROPPED_QUERY_KEYS = new Set(["token", "embedded", "_r", "boardId"]);
+
+  function isDroppedQueryKey(dk) {
+    return DROPPED_QUERY_KEYS.has(dk);
+  }
+
+  function isFailedEmbedStatus(status) {
+    return status === "error" || status === "unavailable";
+  }
+
+  function isClosedEmbedStatus(status) {
+    return status === "closed";
+  }
+
+  function isReadyEmbedState(est) {
+    if (!est || est.status !== "ready") return false;
+    return !est.loading && isLoopbackBoardUrl(est.url);
+  }
+
+  function hasInfoUrl(info) {
+    return !!(info && typeof info.url === "string" && info.url);
+  }
+
+  function infoPort(info) {
+    if (!info) return BOARD_PORT;
+    const port = Number(info.port);
+    return Number.isFinite(port) && port > 0 ? port : BOARD_PORT;
+  }
+
+  function canCheckEmbedState(embedUrl) {
+    if (!embedUrl || S.preferNative) return false;
+    return !!(S.embedId && S.Embeds);
+  }
+
+  function embedsAvailable() {
+    if (!S.Embeds || typeof S.Embeds.Available !== "function") return false;
+    return S.Embeds.Available();
+  }
+
+  function canCreateEmbed() {
+    if (S.embedId || S.creating) return false;
+    return !S.embedError;
+  }
+
+  function isEngineUnsupported(engine) {
+    if (!engine) return false;
+    return engine.state === "missing" || engine.state === "unsupported";
+  }
+
   function isLoopbackBoardUrl(u) {
     return typeof u === "string" && /^https?:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?\//i.test(u);
   }
 
-  function buildBoardUrl(base, embedded) {
-    if (!base) return "";
+  function splitBaseUrl(base) {
     const hashIdx = base.indexOf("#");
     const hash = hashIdx >= 0 ? base.slice(hashIdx) : "";
     const withoutHash = hashIdx >= 0 ? base.slice(0, hashIdx) : base;
     const qIdx = withoutHash.indexOf("?");
-    const pathPart = qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash;
-    const rawQuery = qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "";
-    const params = [];
-    if (rawQuery) {
-      for (const part of rawQuery.split("&")) {
-        if (!part) continue;
-        const eq = part.indexOf("=");
-        const k = eq >= 0 ? part.slice(0, eq) : part;
-        let dk = k;
-        try {
-          dk = decodeURIComponent(k.replace(/\+/g, " "));
-        } catch {
-          // keep raw
-        }
-        if (dk === "token" || dk === "embedded" || dk === "_r" || dk === "boardId") continue;
-        params.push(part);
-      }
+    return {
+      hash,
+      pathPart: qIdx >= 0 ? withoutHash.slice(0, qIdx) : withoutHash,
+      rawQuery: qIdx >= 0 ? withoutHash.slice(qIdx + 1) : "",
+    };
+  }
+
+  function decodedQueryKey(part) {
+    const eq = part.indexOf("=");
+    const key = eq >= 0 ? part.slice(0, eq) : part;
+    try {
+      return decodeURIComponent(key.replace(/\+/g, " "));
+    } catch {
+      return key;
     }
+  }
+
+  function keptQueryParams(rawQuery) {
+    const params = [];
+    if (!rawQuery) return params;
+    for (const part of rawQuery.split("&")) {
+      if (!part) continue;
+      const dk = decodedQueryKey(part);
+      if (isDroppedQueryKey(dk)) continue;
+      params.push(part);
+    }
+    return params;
+  }
+
+  function buildBoardUrl(base, embedded) {
+    if (!base) return "";
+    const { hash, pathPart, rawQuery } = splitBaseUrl(base);
+    const params = keptQueryParams(rawQuery);
     if (embedded === true) params.push("embedded=1");
     if (S.reloadNonce > 0) params.push("_r=" + encodeURIComponent(String(S.reloadNonce)));
     return pathPart + (params.length ? "?" + params.join("&") : "") + hash;
   }
 
   function currentBoardUrl() {
-    if (S.info && typeof S.info.url === "string" && S.info.url) return S.info.url;
-    const port = S.info && Number.isFinite(Number(S.info.port)) && Number(S.info.port) > 0 ? Number(S.info.port) : BOARD_PORT;
-    return "http://127.0.0.1:" + port + "/";
+    if (hasInfoUrl(S.info)) return S.info.url;
+    return "http://127.0.0.1:" + infoPort(S.info) + "/";
+  }
+
+  function embedStateBlocksRetry(est) {
+    if (!est) return true;
+    if (isFailedEmbedStatus(est.status) || isClosedEmbedStatus(est.status)) return true;
+    return isReadyEmbedState(est);
+  }
+
+  function retryColdStartEmbed(id) {
+    S.coldStartRetried = true;
+    if (!S.lastNavUrl) return;
+    try {
+      S.Embeds.Navigate(id, S.lastNavUrl);
+    } catch {
+      // ignore
+    }
+  }
+
+  function watchdogStale(id) {
+    if (S.disposed || S.embedId !== id) return true;
+    return S.preferNative || !S.Embeds;
+  }
+
+  function onColdStartWatchdog(id) {
+    S.coldStartTimer = null;
+    if (watchdogStale(id)) return;
+    try {
+      const est = S.Embeds.State(id);
+      if (embedStateBlocksRetry(est)) return;
+      retryColdStartEmbed(id);
+      S.notify();
+    } catch {
+      // ignore
+    }
   }
 
   function scheduleColdStartWatchdog(id) {
     clearColdStartTimer();
     if (S.disposed || S.coldStartRetried) return;
-    S.coldStartTimer = setTimeout(() => {
-      S.coldStartTimer = null;
-      if (S.disposed || S.embedId !== id || S.preferNative || !S.Embeds) return;
-      try {
-        const est = S.Embeds.State(id);
-        if (!est || est.status === "error" || est.status === "unavailable" || est.status === "closed") return;
-        if (est.status === "ready" && !est.loading && isLoopbackBoardUrl(est.url)) return;
-        S.coldStartRetried = true;
-        if (S.lastNavUrl) {
-          try {
-            S.Embeds.Navigate(id, S.lastNavUrl);
-          } catch {
-            // ignore
-          }
-        }
-        S.notify();
-      } catch {
-        // ignore
+    S.coldStartTimer = setTimeout(() => onColdStartWatchdog(id), 1800);
+  }
+
+  function addFontTokens(tokens) {
+    if (!S.Theme || typeof S.Theme.Font !== "function") return;
+    const sans = S.Theme.Font("sans");
+    const mono = S.Theme.Font("mono");
+    if (sans) tokens["--font-family"] = sans;
+    if (mono) tokens["--editor-font-family"] = mono;
+  }
+
+  function buildThemeTokens(map) {
+    const tokens = {};
+    if (S.Theme && typeof S.Theme.Resolve === "function") {
+      for (const [dest, src] of map) {
+        const val = S.Theme.Resolve(src);
+        if (val) tokens[dest] = val;
       }
-    }, 1800);
+    }
+    addFontTokens(tokens);
+    return tokens;
   }
 
   function syncThemeToEmbed() {
@@ -92,19 +189,7 @@ function createEmbed(S) {
         ["--sw-warning", "status-warning"],
         ["--sw-error", "status-danger"],
       ];
-      const tokens = {};
-      if (S.Theme && typeof S.Theme.Resolve === "function") {
-        for (const [dest, src] of map) {
-          const val = S.Theme.Resolve(src);
-          if (val) tokens[dest] = val;
-        }
-      }
-      if (S.Theme && typeof S.Theme.Font === "function") {
-        const sans = S.Theme.Font("sans");
-        const mono = S.Theme.Font("mono");
-        if (sans) tokens["--font-family"] = sans;
-        if (mono) tokens["--editor-font-family"] = mono;
-      }
+      const tokens = buildThemeTokens(map);
       if (typeof S.Embeds.PostMessage === "function") {
         S.Embeds.PostMessage(S.embedId, { type: "colony:theme", mode, tokens });
       }
@@ -136,7 +221,7 @@ function createEmbed(S) {
     if (S.Browser && typeof S.Browser.Engine === "function") {
       try {
         const engine = S.Browser.Engine();
-        if (engine && (engine.state === "missing" || engine.state === "unsupported")) {
+        if (isEngineUnsupported(engine)) {
           return engine.message || "Embedded web engine is " + engine.state + ".";
         }
       } catch {
@@ -161,6 +246,26 @@ function createEmbed(S) {
     return { width: Number.isFinite(sideW) && sideW >= 320 ? Math.round(sideW) : 480, gen: ++S.createGen };
   }
 
+  function applyEmbedState(resolvedId) {
+    try {
+      const st = S.Embeds.State(resolvedId);
+      if (isReadyEmbedState(st)) {
+        syncThemeToEmbed();
+      } else if (st && isFailedEmbedStatus(st.status)) {
+        S.embedError = st.error || "Embedded web engine is unavailable";
+      } else if (st && isClosedEmbedStatus(st.status)) {
+        clearColdStartTimer();
+        S.embedId = null;
+        S.lastNavUrl = "";
+        S.embedError = st.error || "Embedded web view closed.";
+      } else {
+        scheduleColdStartWatchdog(resolvedId);
+      }
+    } catch {
+      scheduleColdStartWatchdog(resolvedId);
+    }
+  }
+
   function onEmbedCreated(id, targetUrl, gen) {
     const resolvedId = typeof id === "string" ? id : id && typeof id === "object" && typeof (/** @type {any} */ (id).id) === "string" ? /** @type {any} */ (id).id : "";
     if (S.disposed || gen !== S.createGen) {
@@ -182,23 +287,7 @@ function createEmbed(S) {
     S.lastNavUrl = targetUrl;
     S.embedError = null;
     S.coldStartRetried = false;
-    try {
-      const st = S.Embeds.State(resolvedId);
-      if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
-        syncThemeToEmbed();
-      } else if (st && (st.status === "error" || st.status === "unavailable")) {
-        S.embedError = st.error || "Embedded web engine is unavailable";
-      } else if (st && st.status === "closed") {
-        clearColdStartTimer();
-        S.embedId = null;
-        S.lastNavUrl = "";
-        S.embedError = st.error || "Embedded web view closed.";
-      } else {
-        scheduleColdStartWatchdog(resolvedId);
-      }
-    } catch {
-      scheduleColdStartWatchdog(resolvedId);
-    }
+    applyEmbedState(resolvedId);
     S.notify();
   }
 
@@ -221,7 +310,7 @@ function createEmbed(S) {
 
   function ensureEmbed(targetUrl) {
     if (!targetUrl || S.disposed) return;
-    if (!S.Embeds || typeof S.Embeds.Available !== "function" || !S.Embeds.Available()) {
+    if (!embedsAvailable()) {
       S.embedError = "Embedded web view is unavailable in this build.";
       return;
     }
@@ -230,7 +319,7 @@ function createEmbed(S) {
       S.embedError = engineErr;
       return;
     }
-    if (!S.embedId && !S.creating && !S.embedError) {
+    if (canCreateEmbed()) {
       const { width, gen } = prepareEmbedCreate(targetUrl);
       S.Embeds.CreateAsync({ url: targetUrl, title: "Mote", width, height: 640, backgroundColor: "bg-base" }).then(
         (id) => onEmbedCreated(id, targetUrl, gen),
@@ -250,7 +339,7 @@ function createEmbed(S) {
       if (id !== S.embedId) return;
       try {
         const st = S.Embeds.State(id);
-        if (st && st.status === "ready" && !st.loading && isLoopbackBoardUrl(st.url)) {
+        if (isReadyEmbedState(st)) {
           clearColdStartTimer();
           S.embedError = null;
           syncThemeToEmbed();
@@ -272,31 +361,37 @@ function createEmbed(S) {
     });
   }
 
+  function closedEmbedViewState(est) {
+    clearColdStartTimer();
+    S.embedId = null;
+    S.lastNavUrl = "";
+    S.embedError = est.error || "Embedded web view closed.";
+    return { embedReady: false, fallbackReason: S.embedError };
+  }
+
+  function embedViewStateFromState(est, fallbackReason) {
+    if (!est) return { embedReady: false, fallbackReason };
+    if (isFailedEmbedStatus(est.status)) {
+      return { embedReady: false, fallbackReason: est.error || "Embedded web engine is unavailable" };
+    }
+    if (isClosedEmbedStatus(est.status)) return closedEmbedViewState(est);
+    return { embedReady: true, fallbackReason: null };
+  }
+
   function computeEmbedViewState(embedUrl) {
-    let embedReady = false;
     let fallbackReason = S.embedError;
-    if (embedUrl && !S.preferNative && S.embedId && S.Embeds) {
+    if (canCheckEmbedState(embedUrl)) {
       try {
         const est = S.Embeds.State(S.embedId);
-        if (est && est.status !== "error" && est.status !== "unavailable" && est.status !== "closed") {
-          embedReady = true;
-          fallbackReason = null;
-        } else if (est && (est.status === "error" || est.status === "unavailable")) {
-          fallbackReason = est.error || "Embedded web engine is unavailable";
-        } else if (est && est.status === "closed") {
-          clearColdStartTimer();
-          S.embedId = null;
-          S.lastNavUrl = "";
-          S.embedError = est.error || "Embedded web view closed.";
-          fallbackReason = S.embedError;
-        }
+        return embedViewStateFromState(est, fallbackReason);
       } catch {
-        embedReady = false;
+        return { embedReady: false, fallbackReason };
       }
-    } else if (embedUrl && !S.preferNative && S.creating && !fallbackReason) {
+    }
+    if (embedUrl && !S.preferNative && S.creating && !fallbackReason) {
       fallbackReason = "Starting embedded Mote view...";
     }
-    return { embedReady, fallbackReason };
+    return { embedReady: false, fallbackReason };
   }
 
   function renderFallback(view, reason) {
