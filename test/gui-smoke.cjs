@@ -154,7 +154,7 @@ function findRefreshButton(tree) {
 
   // Pointer hit targets are real interactive boxes (not canvas handlers which would block buttons).
   const hitTargets = walk(treeWorking, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
-  assert.equal(hitTargets.length, 3, "one hit target per blob");
+  assert.equal(hitTargets.length, 2, "one hit target per sidebar-local blob");
   assert.ok(hitTargets.every((h) => typeof h.props.onPress === "function"), "blob hit targets handle click");
 
   // 2. Completed state.
@@ -192,7 +192,7 @@ function findRefreshButton(tree) {
   await wait(60);
   const treeIdle = spec.render({ reducedMotion: false }, { width: 400, height: 760 });
   assert.equal(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "idle").length, 1, "idle status pill");
-  assert.ok(shapesOf(treeIdle).length > 60, "idle crew canvas rendered");
+  assert.ok(shapesOf(treeIdle).length > 20, "idle crew canvas rendered");
   assert.ok(walk(treeIdle, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // HIBERNATING").length === 1, "hibernating hub eyebrow");
 
   // 5. Blob hit target wakes a blob and shows a speech bubble.

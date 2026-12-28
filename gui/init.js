@@ -1538,18 +1538,18 @@ module.exports = plugin.defineWindow((ctx) => {
   let PANEL_W = 480;
   let PANEL_H = 820;
   const BLOB_FRACTIONS = [
-    [0.14, 0.19],
-    [0.86, 0.19],
-    [0.13, 0.45],
-    [0.88, 0.46],
-    [0.25, 0.73],
-    [0.75, 0.75],
-    [0.5, 0.91],
+    [0.74, 0.22],
+    [0.88, 0.48],
+    [0.18, 0.28],
+    [0.42, 0.72],
+    [0.30, 0.56],
+    [0.62, 0.84],
+    [0.86, 0.82],
   ];
 
   function blobHome(index) {
     const f = BLOB_FRACTIONS[index % BLOB_FRACTIONS.length];
-    return [f[0] * PANEL_W, f[1] * PANEL_H];
+    return [f[0] * globalW, f[1] * globalH];
   }
 
   // Idle crew mirrors the real oh-my-opencode-slim subagent roles.
@@ -1654,79 +1654,6 @@ module.exports = plugin.defineWindow((ctx) => {
     pointer: { x: -9999, y: -9999, at: 0, inside: false },
     bubble: null,
   };
-  let globalContrib = null;
-  let globalBlobs = [];
-  let globalW = 1200;
-  let globalH = 800;
-  let globalLast = 0;
-
-  function buildGlobalOverlayShapes(now) {
-    const snap = info && info.snapshot;
-    const mode = blobModeFromSnapshot(snap);
-    const roster = buildBlobRoster(snap, mode).slice(0, 4);
-    if (!globalBlobs.length || globalBlobs.length !== roster.length) {
-      globalBlobs = roster.map((b, i) => {
-        const pos = [
-          [0.12, 0.22],
-          [0.88, 0.24],
-          [0.28, 0.76],
-          [0.72, 0.73],
-        ][i % 4];
-        return {
-          name: b.name,
-          role: b.role,
-          state: b.state,
-          x: pos[0] * globalW,
-          y: pos[1] * globalH,
-          vx: i % 2 === 0 ? 34 : -34,
-          vy: i % 2 === 0 ? -18 : 18,
-          squeeze: 0,
-          depthScale: 1,
-          hopBoost: 0,
-          elasticWave: 0,
-          bounceOffset: 0,
-          awake: false,
-        };
-      });
-    }
-    const animate = !reducedMotion && !paused;
-    if (globalLast === 0) globalLast = now;
-    let dt = (now - globalLast) / 1000;
-    globalLast = now;
-    if (!animate) dt = 0;
-    if (!isFinite(dt) || dt < 0) dt = 0;
-    if (dt > 0.08) dt = 0.08;
-    const minX = 40;
-    const maxX = Math.max(minX + 20, globalW - 40);
-    const minY = 80;
-    const maxY = Math.max(minY + 20, globalH - 40);
-    globalBlobs.forEach((b, i) => {
-      if (roster[i]) b.state = roster[i].state;
-      if (dt > 0) {
-        const t = now / 1000;
-        const tx = globalW * (0.5 + Math.sin(t * 0.19 + i * 1.7) * 0.36);
-        const ty = globalH * (0.5 + Math.cos(t * 0.16 + i * 1.3) * 0.34);
-        b.vx += (tx - b.x) * 0.85 * dt;
-        b.vy += (ty - b.y) * 0.85 * dt;
-        b.vx *= 1 - Math.min(0.6, dt * 0.9);
-        b.vy *= 1 - Math.min(0.6, dt * 0.9);
-        b.x += b.vx * dt;
-        b.y += b.vy * dt;
-        if (b.x < minX) { b.x = minX; b.vx = Math.abs(b.vx) * 0.8; }
-        if (b.x > maxX) { b.x = maxX; b.vx = -Math.abs(b.vx) * 0.8; }
-        if (b.y < minY) { b.y = minY; b.vy = Math.abs(b.vy) * 0.8; }
-        if (b.y > maxY) { b.y = maxY; b.vy = -Math.abs(b.vy) * 0.8; }
-        b.squeeze = Math.sin(t * 1.3 + i) * 0.12;
-        b.bounceOffset = Math.abs(Math.sin(t * 2.1 + i)) * 3.2;
-      }
-    });
-    const shapes = [];
-    const sec = animate ? now / 1000 : 0;
-    globalBlobs.forEach((b, i) => pushBlobShape(shapes, b, i, sec, animate, now));
-    return { shapes: shapes, w: globalW, h: globalH };
-  }
-
-
   function blobAlpha(hex, a) {
     const c = String(hex || "").replace("#", "");
     const base = c.length >= 6 ? c.slice(0, 6) : "FFFFFF";
@@ -1795,6 +1722,7 @@ module.exports = plugin.defineWindow((ctx) => {
     return (counts.hibernating || 0) + " hibernating · " + (counts.idle || 0) + " idle";
   }
 
+
   function canvasEllipse(cx, cy, rx, ry, n) {
     const pts = [];
     const count = n || 14;
@@ -1836,7 +1764,7 @@ module.exports = plugin.defineWindow((ctx) => {
     if (!e) return;
     const now = Date.now();
     const role = blobPhysics.roles[index] || "worker";
-    e.vx += (e.x < PANEL_W / 2 ? 1 : -1) * (80 + Math.random() * 50);
+    e.vx += (e.x < globalW / 2 ? 1 : -1) * (80 + Math.random() * 50);
     e.vy -= 160 + Math.random() * 80;
     e.hopBoost = 1.85;
     e.elasticBounce = 1.0;
@@ -1862,6 +1790,26 @@ module.exports = plugin.defineWindow((ctx) => {
       e.awakeUntil = now + 3200;
     });
     blobPhysics.bubble = { role: "orchestrator", text: "Crew awake!", until: now + 2000 };
+  }
+
+  let globalContrib = null;
+  let globalW = 1200;
+  let globalH = 800;
+
+  function buildGlobalOverlayShapes(now) {
+    const snap = info && info.snapshot;
+    const mode = blobModeFromSnapshot(snap);
+    const roster = buildBlobRoster(snap, mode);
+    syncAndStepBlobs(roster, now);
+    const sidebarLeft = Math.max(0, globalW - PANEL_W);
+    const shapes = [];
+    const animate = !reducedMotion && !paused;
+    const sec = animate ? now / 1000 : 0;
+    roster.forEach((b, idx) => {
+      // Sidebar-local copies are drawn by the Swarm Board panel; global overlay draws the rest.
+      if (b.x < sidebarLeft + 18) pushBlobShape(shapes, b, idx, sec, animate, now);
+    });
+    return { shapes: shapes, w: globalW, h: globalH };
   }
 
   function syncAndStepBlobs(roster, now) {
@@ -1912,17 +1860,18 @@ module.exports = plugin.defineWindow((ctx) => {
       blobPhysics.pointer.inside && blobPhysics.pointer.at > 0 && now - blobPhysics.pointer.at < 1800;
 
     const minX = 24;
-    const maxX = PANEL_W - 24;
+    const maxX = Math.max(minX + 40, globalW - 24);
     const minY = 58;
-    const maxY = PANEL_H - 42;
+    const maxY = Math.max(minY + 40, globalH - 42);
 
     blobPhysics.entities.forEach((e, i) => {
       const blob = roster[i];
       const isWorking = blob && (blob.state === "working" || blob.state === "done");
-      const baseEdgeX = e.edge === "left" ? minX + 10 : maxX - 10;
-      const baseY = minY + 36 + e.slotIdx * ((maxY - minY - 60) / Math.max(1, blobPhysics.entities.length - 1));
-      const targetY = Math.max(minY + 12, Math.min(maxY - 12, baseY + Math.cos(e.wanderPhase * 0.7) * 24));
-      const inwardDir = e.edge === "left" ? 1 : -1;
+      const home = blobHome(i);
+      const baseEdgeX = Math.max(minX + 16, Math.min(maxX - 16, home[0] + Math.sin(e.wanderPhase * 0.9) * 90));
+      const baseY = home[1];
+      const targetY = Math.max(minY + 12, Math.min(maxY - 12, baseY + Math.cos(e.wanderPhase * 0.7) * 55));
+      const inwardDir = 0;
       const elapsed = now - e.stateStartTime;
 
       e.phase += dt * (isWorking ? 4.0 : 2.2);
@@ -2447,6 +2396,10 @@ module.exports = plugin.defineWindow((ctx) => {
     const cfg = MODE_CONFIG[mode] || MODE_CONFIG.idle;
     const roster = buildBlobRoster(snap, mode);
     syncAndStepBlobs(roster, now);
+    const sidebarLeft = Math.max(0, globalW - PANEL_W);
+    const panelRoster = roster
+      .map((b, i) => ({ ...b, _idx: i, x: Number.isFinite(b.x) ? b.x - sidebarLeft : -9999, y: b.y }))
+      .filter((b) => b.x > -70 && b.x < PANEL_W + 70);
 
     const posts = snap && Array.isArray(snap.posts) ? snap.posts : [];
     const tasks = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
@@ -2546,7 +2499,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ),
     );
 
-    const workGlow = panelGlow(90, 245, roster, mode);
+    const workGlow = panelGlow(90, 245, panelRoster, mode);
     const workHub = amoCard("sb-amo-workhub", [hubHeader, bubbleRow, hubCenter, legend].filter(Boolean), {
       border: mode === "error" ? blobAlpha(AMO.red, 0.45) : workGlow.border || AMO.line,
       fill: AMO.card,
@@ -2574,7 +2527,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ? ui.text("ERR_TASK_" + blockedTask.seq, { key: "sb-amo-obj-badge-text", size: 9, weight: 700, color: AMO.red })
           : null;
 
-    const objGlow = panelGlow(250, 315, roster, mode);
+    const objGlow = panelGlow(250, 315, panelRoster, mode);
     const objective = amoCard(
       "sb-amo-objective",
       [
@@ -2641,7 +2594,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ui.row({ key: "sb-amo-member-grid", w: "full", gap: 5, wrap: true }, compactChips),
     ])];
 
-    const memGlow = panelGlow(320, 435, roster, mode);
+    const memGlow = panelGlow(320, 435, panelRoster, mode);
     const membersCard = amoCard("sb-amo-members", [
       ui.row({ key: "sb-amo-members-head", w: "full", gap: 6, align: "center" }, [
         ui.text("MEMBERS", { key: "sb-amo-members-title", size: 11, weight: 650, color: AMO.dim, grow: 1 }),
@@ -2695,7 +2648,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.row({ key: "sb-amo-tasks-compact", w: "full", gap: 5, wrap: true }, compactTaskChips.length ? compactTaskChips : [ui.text("No tasks yet.", { key: "sb-amo-tasks-empty", size: 10, color: AMO.muted })]),
         ])];
 
-    const taskGlow = panelGlow(440, 530, roster, mode);
+    const taskGlow = panelGlow(440, 530, panelRoster, mode);
     const tasksCard = amoCard(
       "sb-amo-tasks",
       [
@@ -2734,7 +2687,7 @@ module.exports = plugin.defineWindow((ctx) => {
       ]);
     });
 
-    const postGlow = panelGlow(535, 670, roster, mode);
+    const postGlow = panelGlow(535, 670, panelRoster, mode);
     const postsCard = amoCard(
       "sb-amo-posts",
       [
@@ -2791,7 +2744,7 @@ module.exports = plugin.defineWindow((ctx) => {
       footerActions,
     ]);
 
-    const layers = buildBlobLayers(roster, mode, now);
+    const layers = buildBlobLayers(panelRoster, mode, now);
     const backCanvas = ui.canvas({
       key: "sb-amo-overlay-back",
       w: "full",
@@ -2811,27 +2764,28 @@ module.exports = plugin.defineWindow((ctx) => {
       role: "presentation",
     });
 
-    const hitTargets = roster.map((b, i) => {
-      const x = Number.isFinite(b.x) ? b.x : blobHome(i)[0];
-      const y = Number.isFinite(b.y) ? b.y : blobHome(i)[1];
+    const hitTargets = panelRoster.map((b, i) => {
+      const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
+      const x = Number.isFinite(b.x) ? b.x : 0;
+      const y = Number.isFinite(b.y) ? b.y : 0;
       return ui.box({
-        key: "sb-blob-hit-" + i,
+        key: "sb-blob-hit-" + globalIdx,
         w: 64,
         h: 64,
         pin: { left: Math.round(x - 32), top: Math.round(y - 32) },
         radius: 32,
         fill: "#00000001",
         onPress: () => {
-          triggerWake(i);
+          triggerWake(globalIdx);
           notifyPanelChanged();
         },
         onHover: (ev) => {
           if (ev && ev.entered) {
-            blobPhysics.pointer.x = x;
-            blobPhysics.pointer.y = y;
+            blobPhysics.pointer.x = typeof b.x === "number" ? b.x : blobPhysics.pointer.x;
+            blobPhysics.pointer.y = typeof b.y === "number" ? b.y : blobPhysics.pointer.y;
             blobPhysics.pointer.at = Date.now();
             blobPhysics.pointer.inside = true;
-            triggerWake(i);
+            triggerWake(globalIdx);
             notifyPanelChanged();
           }
         },
