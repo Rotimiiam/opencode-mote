@@ -2246,7 +2246,11 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function amoCard(key, children, extra) {
-    return ui.col({ key, gap: 6, pad: 8, fill: AMO.card, border: AMO.line, radius: 11, ...(extra || {}) }, children);
+    const e = extra || {};
+    const props = { key, gap: 6, pad: 8, fill: AMO.card, border: AMO.line, ...e };
+    if (!e.corners) props.radius = e.radius != null ? e.radius : 11;
+    else delete props.radius;
+    return ui.col(props, children);
   }
 
   function amoSectionHead(key, title, meta, metaColor) {
@@ -2301,6 +2305,9 @@ module.exports = plugin.defineWindow((ctx) => {
     let color = AMO.line;
     let ox = 0;
     let oy = 0;
+    let rot = 0;
+    let leftBow = 4;
+    let rightBow = 4;
     roster.forEach((b) => {
       if (!Number.isFinite(b.x) || !Number.isFinite(b.y)) return;
       const yy = b.y;
@@ -2319,14 +2326,28 @@ module.exports = plugin.defineWindow((ctx) => {
           const nx = b.x < PANEL_W / 2 ? -1 : 1;
           ox = -nx * 7.5 * prox;
           oy = -ny * 5.0 * prox;
+          rot = nx * 1.1 * prox;
+          const bow = 14 * Math.min(1, prox);
+          if (b.x < PANEL_W / 2) {
+            leftBow = 4 + bow;
+            rightBow = 4;
+          } else {
+            rightBow = 4 + bow;
+            leftBow = 4;
+          }
         }
       }
     });
+    const active = best > 0.03;
     return {
-      border: best > 0.03 ? blobAlpha(color, 0.35 + best * 0.55) : undefined,
+      border: active ? blobAlpha(color, 0.35 + best * 0.55) : undefined,
       fill: AMO.card,
-      offset: best > 0.03 ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
-      scale: 1 + 0.035 * best,
+      offset: active ? { x: Number(ox.toFixed(2)), y: Number(oy.toFixed(2)) } : undefined,
+      scale: active ? 1 + 0.04 * best : 1,
+      rotate: active ? Number(rot.toFixed(2)) : 0,
+      corners: active
+        ? [Number(leftBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(rightBow.toFixed(1)), Number(leftBow.toFixed(1))]
+        : undefined,
       prox: best,
     };
   }
@@ -2459,6 +2480,8 @@ module.exports = plugin.defineWindow((ctx) => {
       fill: AMO.card,
       offset: workGlow.offset,
       scale: workGlow.scale,
+      rotate: workGlow.rotate,
+      corners: workGlow.corners,
       gap: 5,
       pad: 7,
     });
@@ -2494,6 +2517,8 @@ module.exports = plugin.defineWindow((ctx) => {
         fill: AMO.card,
         offset: objGlow.offset,
         scale: objGlow.scale,
+        rotate: objGlow.rotate,
+        corners: objGlow.corners,
         gap: 4,
       },
     );
@@ -2555,7 +2580,7 @@ module.exports = plugin.defineWindow((ctx) => {
         }, { px: 4, py: 1 }),
       ]),
       ...membersBody,
-    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, pad: 8, gap: 5 });
+    ], { border: memGlow.border || AMO.line, fill: AMO.card, offset: memGlow.offset, scale: memGlow.scale, rotate: memGlow.rotate, corners: memGlow.corners, pad: 8, gap: 5 });
 
     // Tasks (collapsed summary; expand for rows).
     const progressPct = tasks.length ? Math.round((doneTasks / tasks.length) * 100) : 0;
@@ -2617,7 +2642,7 @@ module.exports = plugin.defineWindow((ctx) => {
           : []),
         ...tasksBody,
       ],
-      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, gap: 5, pad: 8 },
+      { border: mode === "error" ? blobAlpha(AMO.red, 0.5) : taskGlow.border || AMO.line, fill: AMO.card, offset: taskGlow.offset, scale: taskGlow.scale, rotate: taskGlow.rotate, corners: taskGlow.corners, gap: 5, pad: 8 },
     );
 
     // Recent posts (last 3).
@@ -2649,7 +2674,7 @@ module.exports = plugin.defineWindow((ctx) => {
           ui.text("Feed quiet — no recent activity.", { key: "sb-amo-posts-empty", size: 11, color: AMO.muted }),
         ])]),
       ],
-      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, gap: 5, pad: 8 },
+      { border: mode === "completed" ? blobAlpha(AMO.violet, 0.5) : postGlow.border || AMO.line, fill: AMO.card, offset: postGlow.offset, scale: postGlow.scale, rotate: postGlow.rotate, corners: postGlow.corners, gap: 5, pad: 8 },
     );
 
     const resetRefresh = () => {
