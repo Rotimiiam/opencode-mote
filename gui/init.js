@@ -270,21 +270,38 @@ module.exports = plugin.defineWindow((ctx) => {
     return { newest, maxSeq };
   }
 
+  function mentionedTarget(members, byName, newest, author) {
+    const mentions = Array.isArray(newest.mentions) ? newest.mentions : [];
+    const found = mentions
+      .map((n) => String(n).toLowerCase())
+      .find((n) => byName.has(n) && n !== author);
+    return found || null;
+  }
+
+  function firstOtherMember(members, author) {
+    const names = members.map((m) => String(m.name || "").toLowerCase());
+    return names.find((n) => n && n !== author) || null;
+  }
+
   function pickPulseTarget(snap, newest, author) {
     const members = Array.isArray(snap.members) ? snap.members : [];
     const byName = new Map(members.map((m) => [String(m.name || "").toLowerCase(), m]));
-    const mentioned = (Array.isArray(newest.mentions) ? newest.mentions : [])
-      .map((n) => String(n).toLowerCase())
-      .find((n) => byName.has(n) && n !== author);
+    const mentioned = mentionedTarget(members, byName, newest, author);
     if (mentioned) return mentioned;
     if (author !== "coordinator" && byName.has("coordinator")) return "coordinator";
-    return members.map((m) => String(m.name || "").toLowerCase()).find((n) => n && n !== author) || null;
+    return firstOtherMember(members, author);
+  }
+
+  function shouldPulse(maxSeq, newest) {
+    if (!(lastSeq > 0)) return false;
+    if (!(maxSeq > lastSeq)) return false;
+    return !!newest;
   }
 
   function noteSnapshot(snap) {
     try {
       const { newest, maxSeq } = newestPostOf(snap);
-      if (lastSeq > 0 && maxSeq > lastSeq && newest) {
+      if (shouldPulse(maxSeq, newest)) {
         const author = String(newest.authorName || "").toLowerCase();
         const target = pickPulseTarget(snap, newest, author);
         pulse = { author, target, start: Date.now(), until: Date.now() + PULSE_MS };
@@ -295,11 +312,23 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  function firstPresentValue(obj, keys) {
+    for (const key of keys) {
+      if (obj && obj[key]) return obj[key];
+    }
+    return obj;
+  }
+
+  function nestedSnapshot(inner) {
+    if (!inner) return inner;
+    if (typeof inner !== "object") return inner;
+    return inner.snapshot || inner;
+  }
+
   function unwrapRpcSnapshot(res) {
     const out = res.json;
-    const inner = out.snapshot || out.output || out.result || out.data || out.value || out;
-    const snap = inner && typeof inner === "object" && inner.snapshot ? inner.snapshot : inner;
-    return { out, snap };
+    const inner = firstPresentValue(out, ["snapshot", "output", "result", "data", "value"]);
+    return { out, snap: nestedSnapshot(inner) };
   }
 
   function applyRpcSnapshot(snap) {
@@ -320,50 +349,77 @@ module.exports = plugin.defineWindow((ctx) => {
     return "sid=" + sidTag + " k=" + keys + boardTag;
   }
 
+  async function callRpcSnapshot() {
+    try {
+      const res = await Server.RpcAsync(
+        "local.opencode-mote",
+        "getSnapshot",
+        panelSessionId ? { sessionID: panelSessionId } : {},
+        {},
+      );
+      return { res, err: null };
+    } catch (err) {
+      return { res: null, err };
+    }
+  }
+
+  function rpcErrorResult(err) {
+    const detail = err && err.message ? String(err.message) : String(err);
+    return { ok: false, err: "RPC error: " + detail };
+  }
+
+  function rpcFailureResult(res, sidTag) {
+    lastRpcDiag = "sid=" + sidTag + " err=" + (res.status || 0);
+    const detail = String(res.error || res.text || "failed").slice(0, 160);
+    return { ok: false, err: "RPC " + (res.status || 0) + ": " + detail };
+  }
+
+  function rpcEmptyResult(sidTag) {
+    lastRpcDiag = "sid=" + sidTag + " empty";
+    return { ok: false, err: "RPC returned empty payload" };
+  }
+
+  function handleRpcSuccess(res, sidTag) {
+    const { out, snap } = unwrapRpcSnapshot(res);
+    lastRpcDiag = rpcDiagText(sidTag, out, snap);
+    if (applyRpcSnapshot(snap)) return { ok: true };
+    return rpcEmptyResult(sidTag);
+  }
+
   async function pollViaRpc() {
     if (!Server || typeof Server.RpcAsync !== "function") {
       lastRpcDiag = "no-rpc";
       return { ok: false, err: "Server.RpcAsync unavailable" };
     }
     const sidTag = panelSessionId ? String(panelSessionId).slice(0, 12) : "null";
-    let res;
-    try {
-      res = await Server.RpcAsync(
-        "local.opencode-mote",
-        "getSnapshot",
-        panelSessionId ? { sessionID: panelSessionId } : {},
-        {},
-      );
-    } catch (err) {
-      return { ok: false, err: "RPC error: " + (err && err.message ? String(err.message) : String(err)) };
-    }
-    if (isUsableRpcResult(res)) {
-      const { out, snap } = unwrapRpcSnapshot(res);
-      lastRpcDiag = rpcDiagText(sidTag, out, snap);
-      if (applyRpcSnapshot(snap)) return { ok: true };
-      return { ok: false, err: "RPC returned empty payload" };
-    }
-    if (res && res.ok === false) {
-      lastRpcDiag = "sid=" + sidTag + " err=" + (res.status || 0);
-      return { ok: false, err: "RPC " + (res.status || 0) + ": " + String(res.error || res.text || "failed").slice(0, 160) };
-    }
-    lastRpcDiag = "sid=" + sidTag + " empty";
-    return { ok: false, err: "RPC returned empty payload" };
+    const { res, err } = await callRpcSnapshot();
+    if (err) return rpcErrorResult(err);
+    if (isUsableRpcResult(res)) return handleRpcSuccess(res, sidTag);
+    if (res && res.ok === false) return rpcFailureResult(res, sidTag);
+    return rpcEmptyResult(sidTag);
+  }
+
+  function httpSnapshotUrl() {
+    if (!panelSessionId) return GUI_INFO_URL;
+    return GUI_INFO_URL + "?sessionID=" + encodeURIComponent(panelSessionId);
+  }
+
+  function httpErrorText(err, rpcErr) {
+    if (rpcErr) return rpcErr;
+    if (err && err.message) return String(err.message);
+    return String(err);
   }
 
   async function pollViaHttp(rpcErr) {
     if (typeof fetch !== "function") return rpcErr || "Board server unreachable";
     try {
-      const url = panelSessionId
-        ? GUI_INFO_URL + "?sessionID=" + encodeURIComponent(panelSessionId)
-        : GUI_INFO_URL;
-      const res = await fetch(url);
+      const res = await fetch(httpSnapshotUrl());
       if (!res.ok) throw new Error("HTTP " + res.status);
       info = await res.json();
       infoError = null;
       return null;
     } catch (err) {
-      return rpcErr || (err && err.message ? String(err.message) : String(err));
+      return httpErrorText(err, rpcErr);
     }
   }
 
@@ -494,22 +550,17 @@ module.exports = plugin.defineWindow((ctx) => {
   // Exact Stitch title-bar backgrounds (running / idle / completed / error).
   // Status pill dot: animate-ping (running/completed), idleDotPulse (idle), fast ping (error).
 
-  function renderBlobsPanel() {
-    const now = Date.now();
-    if (!info) {
-      return ui.col({ key: "sb-amo-root", w: "full", grow: 1, minH: 0, fill: AMO.bg, pad: 14, gap: 10 }, [
-        ui.row({ key: "sb-amo-loading", gap: 8, align: "center" }, [
-          ui.loader({ key: "sb-amo-loader", size: 16 }),
-          ui.text(infoError ? "Board server unreachable: " + infoError : "Connecting to swarm board…", {
-            key: "sb-amo-loading-text",
-            size: 12,
-            color: AMO.dim,
-            wrap: true,
-          }),
-        ]),
-      ]);
-    }
+  function buildLoadingPanel() {
+    const label = infoError ? "Board server unreachable: " + infoError : "Connecting to swarm board…";
+    return ui.col({ key: "sb-amo-root", w: "full", grow: 1, minH: 0, fill: AMO.bg, pad: 14, gap: 10 }, [
+      ui.row({ key: "sb-amo-loading", gap: 8, align: "center" }, [
+        ui.loader({ key: "sb-amo-loader", size: 16 }),
+        ui.text(label, { key: "sb-amo-loading-text", size: 12, color: AMO.dim, wrap: true }),
+      ]),
+    ]);
+  }
 
+  function buildRenderContext(now) {
     const snap = info && info.snapshot;
     const board = (snap && snap.board) || (info && info.board) || null;
     const hasBoard = !!(snap && snap.board && !snap.empty);
@@ -521,7 +572,6 @@ module.exports = plugin.defineWindow((ctx) => {
     const panelRoster = roster
       .map((b, i) => ({ ...b, _idx: i, x: Number.isFinite(b.x) ? b.x - sidebarLeft : -9999, y: b.y }))
       .filter((b) => b.x > -70 && b.x < PANEL_W + 70);
-
     const posts = snap && Array.isArray(snap.posts) ? snap.posts : [];
     const postCount = snap && typeof snap.postCount === "number" ? snap.postCount : posts.length;
     const tasks = snap && Array.isArray(snap.tasks) ? snap.tasks : [];
@@ -532,7 +582,6 @@ module.exports = plugin.defineWindow((ctx) => {
     const blockedTask = tasks.find((t) => String(t && t.status).toLowerCase() === "blocked") || null;
     const workingCount = roster.filter((b) => b.state === "working" || b.state === "done").length;
     const externalUrl = buildBoardUrl(currentBoardUrl(), false);
-
     const tSec = !reducedMotion && !paused ? now / 1000 : 0;
     const statsY0 = 60;
     const statsY1 = 112;
@@ -543,7 +592,7 @@ module.exports = plugin.defineWindow((ctx) => {
       poll();
       notifyPanelChanged();
     };
-    const R = {
+    return {
       mode, cfg, now, tSec, snap, board, hasBoard, roster, panelRoster,
       posts, postCount, tasks, claims, members, doneTasks, failedTask, blockedTask, workingCount,
       externalUrl, blobPhysics, statsY0, statsY1, y: statsY1, panelW: PANEL_W, panelH: PANEL_H,
@@ -556,10 +605,14 @@ module.exports = plugin.defineWindow((ctx) => {
       set tasksExpanded(v) { tasksExpanded = v; },
       resetRefresh,
     };
+  }
+
+  function renderBlobsPanel() {
+    const now = Date.now();
+    if (!info) return buildLoadingPanel();
+    const R = buildRenderContext(now);
     const header = sections.buildHeader(R);
-
     const stats = sections.buildStats(R);
-
     const workHub = sections.buildWorkHub(R);
     const objective = sections.buildObjective(R);
     const membersCard = sections.buildMembers(R);
@@ -573,8 +626,17 @@ module.exports = plugin.defineWindow((ctx) => {
     return !reducedMotion;
   }
 
+  function sessionIdOf(props) {
+    if (!props) return null;
+    return props.sessionId || props.sessionID || null;
+  }
+
+  function finiteDim(value) {
+    return Number.isFinite(value) && value > 0;
+  }
+
   function syncPanelSession(props) {
-    const nextSid = props && (props.sessionId || props.sessionID);
+    const nextSid = sessionIdOf(props);
     if (nextSid && nextSid !== panelSessionId) {
       panelSessionId = nextSid;
       lastSeq = 0;
@@ -583,12 +645,33 @@ module.exports = plugin.defineWindow((ctx) => {
     }
   }
 
+  function applyPanelActive(props) {
+    if (!props) return;
+    if (typeof props.active !== "boolean") return;
+    panelActive = props.active;
+  }
+
+  function applyPanelWidth(props) {
+    if (!props) return;
+    if (!finiteDim(props.width)) return;
+    PANEL_W = props.width;
+    panelState.panelW = PANEL_W;
+    blobState.panelW = PANEL_W;
+  }
+
+  function applyPanelHeight(props) {
+    if (!props) return;
+    if (!finiteDim(props.height)) return;
+    PANEL_H = props.height;
+    blobState.panelH = PANEL_H;
+  }
+
   function syncPanelViewport(view, props) {
     reducedMotion = !!(view && view.reducedMotion);
     panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
-    if (props && typeof props.active === "boolean") panelActive = props.active;
-    if (props && Number.isFinite(props.width) && props.width > 0) { PANEL_W = props.width; panelState.panelW = PANEL_W; blobState.panelW = PANEL_W; }
-    if (props && Number.isFinite(props.height) && props.height > 0) { PANEL_H = props.height; blobState.panelH = PANEL_H; }
+    applyPanelActive(props);
+    applyPanelWidth(props);
+    applyPanelHeight(props);
   }
 
   function syncPanelProps(view, props) {
@@ -633,32 +716,48 @@ module.exports = plugin.defineWindow((ctx) => {
     ];
   }
 
+  function expandButtonText() {
+    if (expanded) return { icon: "collapse", label: "Restore panel width", help: "Restore panel width" };
+    return { icon: "expand", label: "Expand panel width", help: "Expand panel width" };
+  }
+
+  function layoutResizeReady() {
+    if (!Layout) return false;
+    return typeof Layout.ResizeSide === "function";
+  }
+
+  function currentSideWidthOrDefault() {
+    if (typeof Layout.SideWidth !== "function") return 480;
+    const currentW = Number(Layout.SideWidth());
+    if (!Number.isFinite(currentW)) return 480;
+    return currentW > 0 ? currentW : 480;
+  }
+
+  function onExpandPress() {
+    if (!layoutResizeReady()) return;
+    if (!expanded) {
+      savedSideWidth = currentSideWidthOrDefault();
+      expanded = true;
+      Layout.ResizeSide(Math.max(840, savedSideWidth + 320));
+    } else {
+      expanded = false;
+      Layout.ResizeSide(savedSideWidth);
+    }
+    notifyPanelChanged();
+  }
+
   function buildExpandButton(showExpand) {
     if (!showExpand) return null;
-      return (
-        ui.button({
-          key: "swarm-expand",
-          icon: expanded ? "collapse" : "expand",
-          label: expanded ? "Restore panel width" : "Expand panel width",
-          help: expanded ? "Restore panel width" : "Expand panel width",
-          size: "small",
-          variant: "ghost",
-          onPress: () => {
-            if (Layout && typeof Layout.ResizeSide === "function") {
-              if (!expanded) {
-                const currentW = typeof Layout.SideWidth === "function" ? Number(Layout.SideWidth()) : 480;
-                savedSideWidth = Number.isFinite(currentW) && currentW > 0 ? currentW : 480;
-                expanded = true;
-                Layout.ResizeSide(Math.max(840, savedSideWidth + 320));
-              } else {
-                expanded = false;
-                Layout.ResizeSide(savedSideWidth);
-              }
-              notifyPanelChanged();
-            }
-          },
-        })
-      );
+    const txt = expandButtonText();
+    return ui.button({
+      key: "swarm-expand",
+      icon: txt.icon,
+      label: txt.label,
+      help: txt.help,
+      size: "small",
+      variant: "ghost",
+      onPress: onExpandPress,
+    });
   }
 
   function renderEmbedBody(embedReady, fallbackReason, view) {
@@ -668,6 +767,36 @@ module.exports = plugin.defineWindow((ctx) => {
     return renderFallback(view, fallbackReason);
   }
 
+  function renderEmbedPanelInner(view) {
+    const base = currentBoardUrl();
+    const embedUrl = buildBoardUrl(base, true);
+    const externalUrl = buildBoardUrl(base, false);
+    if (embedUrl && !preferNative) ensureEmbed(embedUrl);
+    const { embedReady, fallbackReason } = computeEmbedViewState(embedUrl);
+    const snap = info && info.snapshot;
+    const board = (snap && snap.board) || (info && info.board);
+    const panelTitle = (board && board.title) || "Mote";
+    const headerChildren = buildEmbedHeader(panelTitle);
+    const expandBtn = buildExpandButton(!embedUrl || preferNative);
+    if (expandBtn) headerChildren.push(expandBtn);
+    const body = renderEmbedBody(embedUrl && !preferNative && embedReady, fallbackReason, view);
+    void externalUrl;
+    return ui.col({ key: "swarm-panel-root", w: "full", h: "full", fill: "bg-base" }, [
+      ui.row({ key: "swarm-panel-header", w: "full", px: 8, py: 6, gap: 6, align: "center", wrap: true }, headerChildren),
+      ui.divider({ key: "swarm-panel-divider" }),
+      body,
+    ]);
+  }
+
+  function renderEmbedPanel(view) {
+    try {
+      return renderEmbedPanelInner(view);
+    } catch (err) {
+      const detail = err && err.message ? err.message : String(err);
+      return ui.text("Mote failed to render: " + detail, { key: "sb-error", size: 12, color: "text-weak", wrap: true });
+    }
+  }
+
   contrib = ctx.AddPanel({
     id: "swarm-board",
     title: "Mote",
@@ -675,67 +804,37 @@ module.exports = plugin.defineWindow((ctx) => {
     mobile: { title: "Mote", order: 50, kind: "tab", cached: true },
     enabled: () => sidebarShow(),
     onFocus: (props) => {
-      const nextSid = props && (props.sessionId || props.sessionID);
+      const nextSid = sessionIdOf(props);
       if (nextSid) panelSessionId = nextSid;
       boostAnimation(5000);
       poll();
     },
     render(view, props) {
-      try {
-        syncPanelProps(view, props);
-        if (preferNative) return renderBlobsPanel();
-        const base = currentBoardUrl();
-        const embedUrl = buildBoardUrl(base, true);
-        const externalUrl = buildBoardUrl(base, false);
-
-        if (embedUrl && !preferNative) {
-          ensureEmbed(embedUrl);
-        }
-
-        const { embedReady, fallbackReason } = computeEmbedViewState(embedUrl);
-
-        const snap = info && info.snapshot;
-        const board = (snap && snap.board) || (info && info.board);
-        const panelTitle = (board && board.title) || "Mote";
-
-        const headerChildren = buildEmbedHeader(panelTitle);
-
-        const expandBtn = buildExpandButton(!embedUrl || preferNative);
-        if (expandBtn) headerChildren.push(expandBtn);
-        const body = renderEmbedBody(embedUrl && !preferNative && embedReady, fallbackReason, view);
-
-        return ui.col({ key: "swarm-panel-root", w: "full", h: "full", fill: "bg-base" }, [
-          ui.row(
-            {
-              key: "swarm-panel-header",
-              w: "full",
-              px: 8,
-              py: 6,
-              gap: 6,
-              align: "center",
-              wrap: true,
-            },
-            headerChildren,
-          ),
-          ui.divider({ key: "swarm-panel-divider" }),
-          body,
-        ]);
-      } catch (err) {
-        return ui.text("Mote failed to render: " + (err && err.message ? err.message : String(err)), {
-          key: "sb-error",
-          size: 12,
-          color: "text-weak",
-          wrap: true,
-        });
-      }
+      syncPanelProps(view, props);
+      if (preferNative) return renderBlobsPanel();
+      return renderEmbedPanel(view);
     },
   });
+
+  function applyGlobalWidth(props) {
+    if (!props) return;
+    if (!finiteDim(props.width)) return;
+    globalW = props.width;
+    blobState.globalW = globalW;
+  }
+
+  function applyGlobalHeight(props) {
+    if (!props) return;
+    if (!finiteDim(props.height)) return;
+    globalH = props.height;
+    blobState.globalH = globalH;
+  }
 
   function syncGlobalViewport(view, props) {
     reducedMotion = !!(view && view.reducedMotion);
     panelState.reducedMotion = reducedMotion; blobState.reducedMotion = reducedMotion;
-    if (props && Number.isFinite(props.width) && props.width > 0) { globalW = props.width; blobState.globalW = globalW; }
-    if (props && Number.isFinite(props.height) && props.height > 0) { globalH = props.height; blobState.globalH = globalH; }
+    applyGlobalWidth(props);
+    applyGlobalHeight(props);
   }
 
   function buildGlobalHits(hitPoints) {
@@ -807,17 +906,33 @@ module.exports = plugin.defineWindow((ctx) => {
     scheduleAnimation();
   }
 
-  function currentAnimDelay() {
-    if (reducedMotion || paused) return 5000;
-    if (Date.now() < boostUntil) return BOOST_ANIM_MS;
-    let mode = "idle";
+  function animationFrozen() {
+    if (reducedMotion) return true;
+    return !!paused;
+  }
+
+  function isBoostActive() {
+    return Date.now() < boostUntil;
+  }
+
+  function activeBoardMode() {
     try {
-      mode = blobModeFromSnapshot((info && info.snapshot) || null, Date.now());
+      return blobModeFromSnapshot((info && info.snapshot) || null, Date.now());
     } catch {
-      mode = "idle";
+      return "idle";
     }
-    if (mode === "working") return ACTIVE_ANIM_MS;
-    if (panelActive && Date.now() - lastInteractionAt < IDLE_SLEEP_AFTER_MS) return IDLE_ANIM_MS;
+  }
+
+  function idlePanelRecent() {
+    if (!panelActive) return false;
+    return Date.now() - lastInteractionAt < IDLE_SLEEP_AFTER_MS;
+  }
+
+  function currentAnimDelay() {
+    if (animationFrozen()) return 5000;
+    if (isBoostActive()) return BOOST_ANIM_MS;
+    if (activeBoardMode() === "working") return ACTIVE_ANIM_MS;
+    if (idlePanelRecent()) return IDLE_ANIM_MS;
     return IDLE_SLEEP_MS;
   }
 
