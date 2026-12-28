@@ -13,6 +13,7 @@ const BOOST_DURATION_MS = 5000;
 const ACTIVE_ANIM_MS = 33;
 const IDLE_ANIM_MS = 50;
 const IDLE_SLEEP_AFTER_MS = 45000;
+const BLOB_FADE_MS = 45000;
 const STALE_WORKING_MS = 20 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
@@ -1782,6 +1783,35 @@ module.exports = plugin.defineWindow((ctx) => {
     return "#" + base + (n < 1 / 255 ? "00" : Math.round(n * 255).toString(16).padStart(2, "0"));
   }
 
+  function hexAlpha2(a) {
+    const n = Math.max(0, Math.min(1, a));
+    return n < 1 / 255 ? "00" : Math.round(n * 255).toString(16).padStart(2, "0");
+  }
+
+  function fadeColor(color, k) {
+    if (typeof color !== "string" || color[0] !== "#") return color;
+    const hex = color.slice(1);
+    if (hex.length === 6) return "#" + hex + hexAlpha2(k);
+    if (hex.length === 8) return "#" + hex.slice(0, 6) + hexAlpha2((parseInt(hex.slice(6), 16) / 255) * k);
+    return color;
+  }
+
+  function applyFadeToShapes(shapes, from, k) {
+    for (let i = from; i < shapes.length; i++) {
+      const sh = shapes[i];
+      if (!sh || typeof sh !== "object") continue;
+      if (sh.fill) sh.fill = fadeColor(sh.fill, k);
+      if (sh.stroke) sh.stroke = fadeColor(sh.stroke, k);
+      if (sh.color) sh.color = fadeColor(sh.color, k);
+      if (sh.gradient && Array.isArray(sh.gradient.stops)) {
+        sh.gradient = {
+          ...sh.gradient,
+          stops: sh.gradient.stops.map((st) => ({ ...st, color: fadeColor(st.color, k) })),
+        };
+      }
+    }
+  }
+
   function isMemberStaleWorking(m, now) {
     if (!m) return false;
     const r = String(m.state || "").toLowerCase();
@@ -1840,19 +1870,29 @@ module.exports = plugin.defineWindow((ctx) => {
     const members = snap && Array.isArray(snap.members) ? snap.members.filter(Boolean) : [];
     const base =
       members.length > 0
-        ? members.map((m, i) => ({
-            name: String(m.name || "worker" + (i + 1)),
-            role: String(m.role || "worker"),
-            rawState: isMemberStaleWorking(m, t)
-              ? mode === "idle"
-                ? "idle"
-                : "waiting"
-              : String(m.state || "waiting"),
-            modelId: String(m.modelId || ""),
-            activity: isMemberStaleWorking(m, t) ? "" : String(m.activity || ""),
-          }))
-        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "" }));
-    return base.slice(0, 24).map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
+        ? members.map((m, i) => {
+            const raw = String(m.state || "waiting").toLowerCase();
+            const retired = raw === "killed" || raw === "stopped";
+            const retiredAge = retired ? Math.max(0, t - Number(m.lastActiveAt || 0)) : 0;
+            const fade = retired ? Math.max(0, 1 - retiredAge / BLOB_FADE_MS) : 1;
+            return {
+              name: String(m.name || "worker" + (i + 1)),
+              role: String(m.role || "worker"),
+              rawState: isMemberStaleWorking(m, t)
+                ? mode === "idle"
+                  ? "idle"
+                  : "waiting"
+                : String(m.state || "waiting"),
+              modelId: String(m.modelId || ""),
+              activity: isMemberStaleWorking(m, t) ? "" : String(m.activity || ""),
+              fade,
+            };
+          })
+        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "", fade: 1 }));
+    return base
+      .filter((b) => b.fade > 0.02)
+      .slice(0, 24)
+      .map((b, i) => ({ ...b, state: blobStateFor(b.rawState, mode, i) }));
   }
 
   function blobCounts(roster, mode) {
@@ -2216,6 +2256,8 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   function pushBlobShape(shapes, blob, idx, sec, animate, now) {
+    const fadeK = Number.isFinite(blob.fade) ? blob.fade : 1;
+    const fadeStart = shapes.length;
     const awake = !!blob.awake;
     animate = animate && (awake || blob.state === "working" || blob.state === "done" || blob.state === "error");
     let st = BLOB_STYLE[blob.state] || BLOB_STYLE.waiting;
@@ -2446,6 +2488,7 @@ module.exports = plugin.defineWindow((ctx) => {
     } else {
       shapes.push({ kind: "circle", center: p(32, 35), radius: 2.2 * sx, fill: "#090D16" });
     }
+    if (fadeK < 1) applyFadeToShapes(shapes, fadeStart, fadeK);
   }
 
   function buildBlobLayers(roster, mode, now) {
@@ -3817,7 +3860,7 @@ module.exports = plugin.defineWindow((ctx) => {
       role: "presentation",
     });
 
-    const hitTargets = panelRoster.map((b, i) => {
+    const hitTargets = panelRoster.filter((b) => !(b.fade < 1)).map((b, i) => {
       const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
       const x = Number.isFinite(b.x) ? b.x : 0;
       const y = Number.isFinite(b.y) ? b.y : 0;
@@ -3845,7 +3888,7 @@ module.exports = plugin.defineWindow((ctx) => {
       });
     });
 
-    const blobBadges = panelRoster.map((b, i) => {
+    const blobBadges = panelRoster.filter((b) => !(b.fade < 1)).map((b, i) => {
       const globalIdx = Number.isInteger(b._idx) ? b._idx : i;
       const x = Number.isFinite(b.x) ? b.x : 0;
       const y = Number.isFinite(b.y) ? b.y : 0;
