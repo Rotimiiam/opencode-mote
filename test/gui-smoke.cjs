@@ -147,7 +147,7 @@ function findRefreshButton(tree) {
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
   const logo = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-logo")[0];
   assert.ok(logo && logo.props.shapes.some((s) => s.kind === "circle" && s.fill === "#F59E0B"), "orange hub logo rendered");
-  assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Swarm Board").length, 1, "single Swarm Board title");
+  assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "Mote").length, 1, "single Mote title");
   assert.equal(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "running").length, 1, "running status pill rendered");
   assert.ok(walk(treeWorking, (n) => n.kind === "text" && textOf(n) === "BLOBS.CREW // ACTIVE").length === 1, "active hub eyebrow");
   assert.equal(walk(treeWorking, (n) => n.kind === "box" && n.props.key === "sb-amo-web-btn").length, 0, "Web toggle is custom row");

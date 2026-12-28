@@ -451,7 +451,7 @@ function renderHtml(): string {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>OpenCode Swarm Board</title>
+<title>OpenCode Mote</title>
 <style>
   :root {
     --bg: #16120e;
@@ -585,7 +585,7 @@ function renderHtml(): string {
         </g>
       </svg>
       <div class="brand-text">
-        <h1 id="title">OpenCode Swarm Board</h1>
+        <h1 id="title">OpenCode Mote</h1>
         <span id="meta" class="meta">awaiting board</span>
       </div>
     </div>
@@ -639,14 +639,14 @@ function setHeader() {
   const statusEl = document.getElementById('status');
   const statusText = document.getElementById('status-text');
   if (!snapshot || snapshot.empty) {
-    titleEl.textContent = 'OpenCode Swarm Board';
+    titleEl.textContent = 'OpenCode Mote';
     metaEl.textContent = 'no active board';
     statusText.textContent = 'idle';
     statusEl.className = 'pill';
     return;
   }
   const board = snapshot.board || {};
-  titleEl.textContent = board.title || 'Swarm Board';
+  titleEl.textContent = board.title || 'Mote';
   metaEl.textContent = board.id || '';
   const st = String(board.status || 'active');
   statusText.textContent = st;

@@ -112,10 +112,17 @@ export class BoardStore {
         this.jsonlPath = "";
       }
     } else {
-      const base = dataDir ?? path.join(os.homedir(), ".opencode-swarm-board");
       const canonical = resolveCanonicalRepoRoot(resolvedPath);
       const hash = crypto.createHash("sha256").update(canonical).digest("hex").slice(0, 16);
-      const dir = path.join(base, hash);
+      const defaultBase = path.join(os.homedir(), ".opencode-mote");
+      const legacyDir = path.join(os.homedir(), ".opencode-swarm-board", hash);
+      const base = dataDir ?? defaultBase;
+      const dir =
+        !dataDir &&
+        !fs.existsSync(path.join(defaultBase, hash, "board.db")) &&
+        fs.existsSync(path.join(legacyDir, "board.db"))
+          ? legacyDir
+          : path.join(base, hash);
       fs.mkdirSync(dir, { recursive: true });
       this.dbPath = path.join(dir, "board.db");
       this.jsonlPath = path.join(dir, "board.jsonl");
@@ -216,10 +223,10 @@ export class BoardStore {
     this.db.close();
   }
 
-  getOrCreateBoard(coordinatorSessionId: string, title = "Swarm Board", objective = ""): Board {
+  getOrCreateBoard(coordinatorSessionId: string, title = "Mote", objective = ""): Board {
     const existing = this.getBoardByCoordinator(coordinatorSessionId);
     if (existing) {
-      if (title !== "Swarm Board" || objective !== "") {
+      if (title !== "Mote" || objective !== "") {
         const now = Date.now();
         this.db
           .prepare("UPDATE boards SET title = ?, objective = ?, updated_at = ? WHERE id = ?")

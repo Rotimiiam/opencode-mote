@@ -1,7 +1,7 @@
 {
-  "name": "opencode-swarm-board",
-  "version": "0.4.0",
-  "description": "Standalone Antigravity-Swarm-style board plugin for OpenCode with Colony-style embedded board panel",
+  "name": "opencode-mote",
+  "version": "0.5.0",
+  "description": "Mote — live multi-agent crew overlay, shared SQLite board, tasks, claims, and verifier gate for OpenCode",
   "type": "module",
   "main": "./dist/src/index.js",
   "types": "./dist/src/index.d.ts",
@@ -15,6 +15,7 @@
   "files": [
     "dist",
     "gui",
+    "commands",
     "README.md",
     "DESIGN.md",
     "LICENSE",
@@ -28,6 +29,7 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
+    "mote",
     "swarm",
     "multi-agent",
     "message-board"

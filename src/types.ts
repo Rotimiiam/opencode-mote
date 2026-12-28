@@ -103,7 +103,7 @@ export interface ModelRef {
 }
 
 export interface SwarmBoardConfig {
-  /** Base directory for SQLite board DBs. Defaults to ~/.opencode-swarm-board */
+  /** Base directory for SQLite board DBs. Defaults to ~/.opencode-mote (reads legacy ~/.opencode-swarm-board). */
   dataDir?: string;
   /** Optional default model for spawned workers; omit to inherit coordinator/session default */
   defaultModel?: ModelRef;

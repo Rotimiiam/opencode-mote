@@ -289,7 +289,7 @@ module.exports = plugin.defineWindow((ctx) => {
       const gen = ++createGen;
       Embeds.CreateAsync({
         url: targetUrl,
-        title: "Swarm Board",
+        title: "Mote",
         width,
         height: 640,
         backgroundColor: "bg-base",
@@ -427,7 +427,7 @@ module.exports = plugin.defineWindow((ctx) => {
     try {
       if (Server && typeof Server.RpcAsync === "function") {
         const res = await Server.RpcAsync(
-          "local.opencode-swarm-board",
+          "local.opencode-mote",
           "getSnapshot",
           panelSessionId ? { sessionID: panelSessionId } : {},
           {},
@@ -1302,11 +1302,11 @@ module.exports = plugin.defineWindow((ctx) => {
   function renderBoard() {
     const snap = info && info.snapshot;
     const board = (snap && snap.board) || (info && info.board);
-    const title = (board && board.title) || "Swarm Board";
+    const title = (board && board.title) || "Mote";
     const boardStatus = board && board.status ? String(board.status) : "";
     const children = [
       ui.col({ key: "sb-head", gap: 2 }, [
-        eyebrow("sb-kicker", "Swarm Board"),
+        eyebrow("sb-kicker", "Mote"),
         ui.row({ key: "sb-head-row", gap: 8, align: "center" }, [
           ui.text(title, { key: "sb-title", size: 15, weight: 650, color: "text-strong", grow: 1, wrap: true }),
           ui.text(boardStatus.toUpperCase(), {
@@ -1542,7 +1542,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   // ------------------------------------------------------------ Blobs AMOLED panel (native Rune UI)
-  // Stitch design: "Swarm Board — Blobs AMOLED" (working / completed / error / idle).
+  // Stitch design: "Mote — Blobs AMOLED" (working / completed / error / idle).
 
   const AMO = {
     bg: "#000000",
@@ -1897,7 +1897,7 @@ module.exports = plugin.defineWindow((ctx) => {
           b.vy *= 0.55;
         }
       }
-      // Sidebar-local copies are drawn by the Swarm Board panel; global overlay draws the rest.
+      // Sidebar-local copies are drawn by the Mote panel; global overlay draws the rest.
       if (b.x < sidebarLeft + 18) {
         pushBlobShape(shapes, b, idx, sec, animate, now);
         hitPoints.push({ x: b.x, y: b.y, idx });
@@ -2900,7 +2900,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
     const header = ui.row({ key: "sb-amo-head", w: "full", gap: 8, align: "center", py: 2 }, [
       ui.canvas({ key: "sb-amo-logo", w: 20, h: 20, viewBox: [20, 20], shapes: logoShapes(AMO.amber), role: "presentation" }),
-      ui.text("Swarm Board", { key: "sb-amo-title", size: 19, weight: 700, color: "#FFFFFF", grow: 1 }),
+      ui.text("Mote", { key: "sb-amo-title", size: 19, weight: 700, color: "#FFFFFF", grow: 1 }),
       ui.row(
         { key: "sb-amo-status-pill", gap: 6, align: "center", px: 9, py: 3, fill: cfg.pillBg || "#0A0A0A", border: cfg.pillBorder, radius: 6 },
         [
@@ -3446,9 +3446,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
   contrib = ctx.AddPanel({
     id: "swarm-board",
-    title: "Swarm Board",
+    title: "Mote",
     width: 480,
-    mobile: { title: "Swarm Board", order: 50, kind: "tab", cached: true },
+    mobile: { title: "Mote", order: 50, kind: "tab", cached: true },
     enabled: () => sidebarShow(),
     onFocus: (props) => {
       const nextSid = props && (props.sessionId || props.sessionID);
@@ -3498,12 +3498,12 @@ module.exports = plugin.defineWindow((ctx) => {
             embedReady = false;
           }
         } else if (embedUrl && !preferNative && creating && !fallbackReason) {
-          fallbackReason = "Starting embedded Swarm Board view...";
+          fallbackReason = "Starting embedded Mote view...";
         }
 
         const snap = info && info.snapshot;
         const board = (snap && snap.board) || (info && info.board);
-        const panelTitle = (board && board.title) || "Swarm Board";
+        const panelTitle = (board && board.title) || "Mote";
 
         /** @type {any[]} */
         const headerChildren = [
@@ -3520,7 +3520,7 @@ module.exports = plugin.defineWindow((ctx) => {
             key: "swarm-refresh",
             icon: "refresh",
             label: "Refresh",
-            help: "Refresh Swarm Board",
+            help: "Refresh Mote",
             size: "small",
             variant: "ghost",
             onPress: () => {
@@ -3546,7 +3546,7 @@ module.exports = plugin.defineWindow((ctx) => {
               key: "swarm-view-toggle",
               text: preferNative ? "Web" : "Native",
               help: preferNative
-                ? "Switch to embedded Swarm Board web view"
+                ? "Switch to embedded Mote web view"
                 : "Switch to native Rune view",
               size: "small",
               variant: "ghost",
@@ -3590,7 +3590,7 @@ module.exports = plugin.defineWindow((ctx) => {
             ui.button({
               key: "swarm-open-external",
               text: "Open",
-              help: "Open Swarm Board in browser",
+              help: "Open Mote in browser",
               size: "small",
               variant: "outline",
               onPress: () => {
@@ -3618,7 +3618,7 @@ module.exports = plugin.defineWindow((ctx) => {
             [
               ui.row({ gap: 8, align: "center" }, [
                 ui.loader({ size: 16 }),
-                ui.text("Loading Swarm Board...", { size: 13, weight: "medium", color: "text-strong" }),
+                ui.text("Loading Mote...", { size: 13, weight: "medium", color: "text-strong" }),
               ]),
               ui.text("Connecting to the embedded live board for this session.", {
                 size: 12,
@@ -3672,7 +3672,7 @@ module.exports = plugin.defineWindow((ctx) => {
           body,
         ]);
       } catch (err) {
-        return ui.text("Swarm Board failed to render: " + (err && err.message ? err.message : String(err)), {
+        return ui.text("Mote failed to render: " + (err && err.message ? err.message : String(err)), {
           key: "sb-error",
           size: 12,
           color: "text-weak",

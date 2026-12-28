@@ -378,7 +378,7 @@ function standardSchema<T>(validate: (value: unknown) => string | null) {
   return {
     "~standard": {
       version: 1 as const,
-      vendor: "opencode-swarm-board",
+      vendor: "opencode-mote",
       validate(value: unknown): { value: T } | { issues: readonly { message: string }[] } {
         const issue = validate(value);
         return issue ? { issues: [{ message: issue }] } : { value: value as T };
@@ -388,7 +388,7 @@ function standardSchema<T>(validate: (value: unknown) => string | null) {
 }
 
 export const SWARM_RPC_DEF = {
-  id: "local.opencode-swarm-board",
+  id: "local.opencode-mote",
   events: {},
   methods: {
     getSnapshot: {
@@ -568,13 +568,17 @@ function ensureSharedRuntime(worktreeHint?: string): SharedRuntime {
 const scannedDbPaths = new Set<string>();
 
 /**
- * Registers runtimes for every on-disk store under ~/.opencode-swarm-board,
+ * Registers runtimes for every on-disk store under ~/.opencode-mote (and legacy
+ * ~/.opencode-swarm-board so existing boards keep resolving seamlessly).
  * not just stores booted in this process. A board created from a session in
  * one worktree (home dir, repo dir, …) must be visible to the panel of a
  * session booted under a different worktree hash.
  */
 function scanDiskRuntimes(): void {
-  const bases = new Set<string>([path.join(os.homedir(), ".opencode-swarm-board")]);
+  const bases = new Set<string>([
+    path.join(os.homedir(), ".opencode-mote"),
+    path.join(os.homedir(), ".opencode-swarm-board"),
+  ]);
   for (const rt of sharedRuntimes) {
     const p = rt.store.dbPath;
     if (p && p !== ":memory:") bases.add(path.dirname(path.dirname(p)));
@@ -1111,7 +1115,7 @@ async function setupV2(ctx: any) {
 }
 
 const plugin = {
-  id: "opencode-swarm-board",
+  id: "opencode-mote",
   setup: (context: any) => setupV2(context),
   server: (input: any, options: any) => swarmBoardPlugin(input, options),
   rpc: rpcHandlers,

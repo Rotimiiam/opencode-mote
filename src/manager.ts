@@ -373,7 +373,7 @@ export class SwarmManager {
           member.brief,
         ].join("\n")
       : [
-          `[Swarm Board #${post.boardSeq} in ${post.channel} from @${post.authorName} (${post.kind})]`,
+          `[Mote #${post.boardSeq} in ${post.channel} from @${post.authorName} (${post.kind})]`,
           post.body,
           ``,
           `Use board_read for earlier context and board_post to reply (use kind="progress" for silent updates).`,
