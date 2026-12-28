@@ -11,7 +11,8 @@ const POLL_INTERVAL_MS = 2000;
 const BOOST_ANIM_MS = 16;
 const BOOST_DURATION_MS = 5000;
 const ACTIVE_ANIM_MS = 33;
-const IDLE_ANIM_MS = 33;
+const IDLE_ANIM_MS = 50;
+const IDLE_SLEEP_AFTER_MS = 45000;
 const STALE_WORKING_MS = 20 * 60 * 1000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
@@ -186,6 +187,7 @@ module.exports = plugin.defineWindow((ctx) => {
   let pollTimer = null;
   let animTimer = null;
   let boostUntil = 0;
+  let lastInteractionAt = Date.now();
   let disposed = false;
   let contrib = null;
   let reducedMotion = false;
@@ -3304,8 +3306,8 @@ module.exports = plugin.defineWindow((ctx) => {
       ? ui.image({ key: "sb-amo-title-img", image: wordmarkImage, w: 57, h: 16, fit: "contain" })
       : ui.text("Mote", { key: "sb-amo-title", size: 18, weight: 700, color: "#FFFFFF" });
     const logoNode = logoImage
-      ? ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover", placeholder: "#000000" })
-      : ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover", placeholder: "#000000" });
+      ? ui.image({ key: "sb-amo-logo-img", image: logoImage, w: 26, h: 26, fit: "cover" })
+      : ui.image({ key: "sb-amo-logo-img", src: "assets/mote-logo.svg", w: 26, h: 26, fit: "cover" });
     const logoA = logoAnim(mode, tSec);
     const header = ui.box(
       {
@@ -4133,6 +4135,7 @@ module.exports = plugin.defineWindow((ctx) => {
   function boostAnimation(ms) {
     if (reducedMotion || paused) return;
     const now = Date.now();
+    lastInteractionAt = now;
     boostUntil = Math.max(boostUntil, now + (ms || BOOST_DURATION_MS));
     scheduleAnimation();
   }
@@ -4147,7 +4150,7 @@ module.exports = plugin.defineWindow((ctx) => {
       mode = "idle";
     }
     if (mode === "working") return ACTIVE_ANIM_MS;
-    if (panelActive) return IDLE_ANIM_MS;
+    if (panelActive && Date.now() - lastInteractionAt < IDLE_SLEEP_AFTER_MS) return IDLE_ANIM_MS;
     return IDLE_SLEEP_MS;
   }
 
