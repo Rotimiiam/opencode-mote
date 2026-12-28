@@ -87,6 +87,7 @@ module.exports = plugin.defineWindow((ctx) => {
 
   let info = null;
   let infoError = null;
+  let lastRpcDiag = "";
   let pollTimer = null;
   let animTimer = null;
   let boostUntil = 0;
@@ -429,9 +430,13 @@ module.exports = plugin.defineWindow((ctx) => {
           panelSessionId ? { sessionID: panelSessionId } : {},
           {},
         );
+        const sidTag = panelSessionId ? String(panelSessionId).slice(0, 12) : "null";
         if (res && res.ok && res.json && typeof res.json === "object") {
           const out = res.json;
-          const snap = out && out.snapshot ? out.snapshot : out;
+          const inner = out.snapshot || out.output || out.result || out.data || out.value || out;
+          const snap = inner && typeof inner === "object" && inner.snapshot ? inner.snapshot : inner;
+          const keys = Object.keys(out).slice(0, 5).join(",");
+          lastRpcDiag = "sid=" + sidTag + " k=" + keys + (snap && snap.board ? " b=" + snap.board.id : " b=null" + (snap && snap.empty ? "(e)" : ""));
           if (snap && typeof snap === "object") {
             noteSnapshot(snap);
             info = { snapshot: snap, board: snap.board ?? null, url: snap.boardUrl || null };
@@ -440,11 +445,14 @@ module.exports = plugin.defineWindow((ctx) => {
           }
         } else if (res && res.ok === false) {
           rpcErr = "RPC " + (res.status || 0) + ": " + String(res.error || res.text || "failed").slice(0, 160);
+          lastRpcDiag = "sid=" + sidTag + " err=" + (res.status || 0);
         } else {
           rpcErr = "RPC returned empty payload";
+          lastRpcDiag = "sid=" + sidTag + " empty";
         }
       } else {
         rpcErr = "Server.RpcAsync unavailable";
+        lastRpcDiag = "no-rpc";
       }
     } catch (err) {
       rpcErr = "RPC error: " + (err && err.message ? String(err.message) : String(err));
@@ -2881,7 +2889,7 @@ module.exports = plugin.defineWindow((ctx) => {
         : mode === "error"
           ? "halted // task failed"
           : mode === "idle"
-            ? "standby // idle"
+            ? (lastRpcDiag ? "idle · " + lastRpcDiag : "standby // idle")
             : "active // " + workingCount + " working";
 
     const rawBubble = blobPhysics.bubble && now < blobPhysics.bubble.until ? blobPhysics.bubble : null;
@@ -3375,14 +3383,16 @@ module.exports = plugin.defineWindow((ctx) => {
     mobile: { title: "Swarm Board", order: 50, kind: "tab", cached: true },
     enabled: () => sidebarShow(),
     onFocus: (props) => {
-      if (props && props.sessionId) panelSessionId = props.sessionId;
+      const nextSid = props && (props.sessionId || props.sessionID);
+      if (nextSid) panelSessionId = nextSid;
       boostAnimation(5000);
       poll();
     },
     render(view, props) {
       try {
-        if (props && props.sessionId && props.sessionId !== panelSessionId) {
-          panelSessionId = props.sessionId;
+        const nextSid = props && (props.sessionId || props.sessionID);
+        if (nextSid && nextSid !== panelSessionId) {
+          panelSessionId = nextSid;
           lastSeq = 0;
           info = null;
           setTimeout(() => { if (!disposed) poll(); }, 0);
