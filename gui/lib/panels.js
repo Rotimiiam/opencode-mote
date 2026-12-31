@@ -27,20 +27,48 @@ function createPanels(state) {
     return highlight ? blobAlpha(highlight, 0.55) : fallback;
   }
 
+  function statValueSize(text) {
+    const len = String(text || "").length;
+    if (len >= 7) return 13;
+    if (len >= 5) return 15;
+    return 18;
+  }
+
+  function bendContentTransform(bends, w, h) {
+    if (!bends) return { offset: undefined, scale: 1, rotate: 0 };
+    const top = bends.top || 0;
+    const right = bends.right || 0;
+    const bottom = bends.bottom || 0;
+    const left = bends.left || 0;
+    const ox = Number(((left - right) * 0.28).toFixed(2));
+    const oy = Number(((top - bottom) * 0.28).toFixed(2));
+    const maxInward = Math.max(0, top, -bottom, left, -right);
+    const base = Math.max(28, Math.min(w || 100, h || 100));
+    const scale = maxInward > 0.2 ? Number(Math.max(0.93, 1 - (maxInward / base) * 0.34).toFixed(3)) : 1;
+    const rotate = Number((((left + right) * 0.03) - ((top + bottom) * 0.02)).toFixed(2));
+    return {
+      offset: Math.abs(ox) > 0.08 || Math.abs(oy) > 0.08 ? { x: ox, y: oy } : undefined,
+      scale,
+      rotate,
+    };
+  }
+
   function amoStatTile(o) {
     const { key, label, value, accent, highlight, glow, iconName } = o;
     const iconColor = highlight || AMO.muted;
+    const valueText = String(value);
     const rows = [
       ui.row({ key: key + "-top", w: "full", gap: 4, align: "center" }, [
         ui.text(String(label).toUpperCase(), { key: key + "-label", size: 9, weight: 600, color: highlight || AMO.dim, grow: 1 }),
         iconName ? miniStatIcon(key, iconName, iconColor) : null,
       ]),
-      ui.text(String(value), { key: key + "-value", size: 20, weight: 750, color: accent || "#FFFFFF", tabular: true }),
+      ui.text(valueText, { key: key + "-value", size: statValueSize(valueText), weight: 750, color: accent || "#FFFFFF", tabular: true }),
     ];
     if (glow && glow.bends) {
       const w = glow.w || 88;
       const h = glow.h || 52;
       const border = tileBorder(highlight, glow.border || AMO.line);
+      const tf = bendContentTransform(glow.bends, w, h);
       const bg = ui.canvas({
         key: key + "-bent-bg",
         w: "full",
@@ -50,9 +78,20 @@ function createPanels(state) {
         shapes: bentPanelShapes({ bends: glow.bends, w, h, stroke: border, glowInfo: glow }),
         role: "presentation",
       });
-      const inner = ui.col({ key: key + "-inner", gap: 2, pad: 6, px: 8, grow: 1, minW: 0 }, rows);
+      const inner = ui.col({
+        key: key + "-inner",
+        w: "full",
+        gap: 2,
+        pad: 6,
+        px: 8,
+        grow: 1,
+        minW: 0,
+        offset: tf.offset,
+        scale: tf.scale,
+        rotate: tf.rotate,
+      }, rows);
       return ui.box(
-        { key, grow: 1, minW: 0, h: h, offset: glow.offset, scale: glow.scale, rotate: glow.rotate },
+        { key, grow: 1, minW: 0, minH: h, offset: glow.offset, scale: glow.scale, rotate: glow.rotate },
         [bg, inner],
       );
     }
@@ -226,6 +265,7 @@ function createPanels(state) {
     const glow = e.glow;
     const w = (glow && glow.w) || Math.max(80, state.panelW - 20);
     const h = (glow && glow.h) || 80;
+    const tf = bendContentTransform(bends, w, h);
     const bg = ui.canvas({
       key: key + "-bent-bg",
       w: "full",
@@ -239,14 +279,25 @@ function createPanels(state) {
       {
         key,
         w: "full",
-        h: h,
+        minH: h,
         pad: pickNum(e.pad, 8),
         gap: pickNum(e.gap, 6),
         offset: e.offset,
         scale: e.scale,
         rotate: e.rotate,
       },
-      [bg, ui.col({ key: key + "-inner", w: "full", gap: pickNum(e.gap, 6) }, children)],
+      [
+        bg,
+        ui.col({
+          key: key + "-inner",
+          w: "full",
+          minW: 0,
+          gap: pickNum(e.gap, 6),
+          offset: tf.offset,
+          scale: tf.scale,
+          rotate: tf.rotate,
+        }, children),
+      ],
     );
   }
 
@@ -292,7 +343,7 @@ function createPanels(state) {
     const xR = o.xR != null ? o.xR : Math.max(xL + 20, state.panelW - 10);
     const w = Math.max(40, Math.round(xR - xL));
     const h = Math.max(36, Math.round(o.y1 - o.y0));
-    return { xL, xR, yT: o.y0, yB: o.y1, w, h, amp: Math.min(16, Math.max(7, Math.min(w, h) * 0.19)) };
+    return { xL, xR, yT: o.y0, yB: o.y1, w, h, amp: Math.min(12, Math.max(5, Math.min(w, h) * 0.14)) };
   }
 
   function blobEdgeDistances(b, bd) {
@@ -312,16 +363,16 @@ function createPanels(state) {
 
   function edgeBendFor(target, b, bd, dists, relX, relY, prox) {
     if (dists.minD === dists.dTop) {
-      target.tTop = (b.y < bd.yT ? 1 : -0.8) * bd.amp * prox;
+      target.tTop = (b.y < bd.yT ? 1 : -0.55) * bd.amp * prox;
       target.tTopPos = relX;
     } else if (dists.minD === dists.dBottom) {
-      target.tBottom = (b.y > bd.yB ? -1 : 0.8) * bd.amp * prox;
+      target.tBottom = (b.y > bd.yB ? -1 : 0.55) * bd.amp * prox;
       target.tBottomPos = relX;
     } else if (dists.minD === dists.dLeft) {
-      target.tLeft = (b.x < bd.xL ? 1 : -0.8) * bd.amp * prox;
+      target.tLeft = (b.x < bd.xL ? 1 : -0.55) * bd.amp * prox;
       target.tLeftPos = relY;
     } else if (dists.minD === dists.dRight) {
-      target.tRight = (b.x > bd.xR ? -1 : 0.8) * bd.amp * prox;
+      target.tRight = (b.x > bd.xR ? -1 : 0.55) * bd.amp * prox;
       target.tRightPos = relY;
     }
   }

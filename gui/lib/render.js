@@ -52,7 +52,23 @@ function createRenderSections(deps) {
     );
   }
 
-  function hubHeaderRow(R, hubSub) {
+  function ellipsize(text, maxLen) {
+    const clean = String(text || "").replace(/\s+/g, " ").trim();
+    if (clean.length <= maxLen) return clean;
+    const cut = clean.slice(0, Math.max(1, maxLen - 1));
+    const spaceAt = cut.lastIndexOf(" ");
+    const base = spaceAt > maxLen * 0.55 ? cut.slice(0, spaceAt) : cut;
+    return base.replace(/[\s,.;:–—-]+$/, "") + "…";
+  }
+
+  function estimateWrappedLines(text, availPx, charPx) {
+    const clean = String(text || "").trim();
+    if (!clean) return 1;
+    const cpl = Math.max(16, Math.floor(Math.max(80, availPx) / charPx));
+    return clean.split(/\r?\n/).reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / cpl)), 0);
+  }
+
+  function hubHeaderRow(R) {
     return ui.row({ key: "sb-amo-hub-head", w: "full", gap: 5, align: "center", wrap: true }, [
       ui.text(R.cfg.hubTitle, { key: "sb-amo-hub-eyebrow", size: 10, weight: 650, color: AMO.dim, grow: 1 }),
       smallDarkBtn("sb-amo-pause", R.paused ? "Resume" : "Pause", () => {
@@ -65,30 +81,31 @@ function createRenderSections(deps) {
         triggerAllBlobs();
         notifyPanelChanged();
       }, { fill: AMO.btn, gradient: undefined, border: blobAlpha(R.cfg.color, 0.35) }),
-      ui.text(hubSub, { key: "sb-amo-hub-count", size: 10, weight: 650, color: R.cfg.color, tabular: true }),
     ]);
   }
 
   function hubDashedWell(R) {
     const hubWellW = Math.max(180, R.panelW - 36);
     const hubWellH = 94;
-    const hubInnerW = Math.min(188, hubWellW - 44);
+    const hubInnerW = Math.min(204, hubWellW - 36);
     const hubInnerH = 66;
+    const x0 = Math.round((hubWellW - hubInnerW) / 2);
+    const y0 = Math.round((hubWellH - hubInnerH) / 2);
     const hubDashed = ui.canvas({
       key: "sb-amo-hub-dashed",
-      w: hubInnerW,
-      h: hubInnerH,
-      viewBox: [hubInnerW, hubInnerH],
+      w: "full",
+      h: "full",
+      viewBox: [hubWellW, hubWellH],
       role: "presentation",
-      pin: { left: Math.round((hubWellW - hubInnerW) / 2), top: Math.round((hubWellH - hubInnerH) / 2) },
+      pin: { left: 0, top: 0, right: 0, bottom: 0 },
       shapes: [
         {
           kind: "rect",
-          rect: [1, 1, hubInnerW - 2, hubInnerH - 2],
+          rect: [x0 + 1, y0 + 1, hubInnerW - 2, hubInnerH - 2],
           radius: 9,
           gradient: {
             kind: "radial",
-            center: [hubInnerW / 2, hubInnerH / 2],
+            center: [hubWellW / 2, hubWellH / 2],
             radius: hubInnerW * 0.58,
             stops: [
               { offset: 0, color: blobAlpha(R.cfg.color, 0.11) },
@@ -108,7 +125,7 @@ function createRenderSections(deps) {
     const hubSub = hubSubFor(R);
     const sel = selectBubble(R);
     const pinnedBubble = pinnedBubbleFor(R, sel.bubble, sel.bubbleBlob);
-    const hubHeader = hubHeaderRow(R, hubSub);
+    const hubHeader = hubHeaderRow(R);
     const well = hubDashedWell(R);
     return { hubHeader, hubDashed: well.hubDashed, hubWellW: well.hubWellW, hubWellH: well.hubWellH, hubInnerW: well.hubInnerW, hubInnerH: well.hubInnerH, pinnedBubble, hubSub };
   }
@@ -199,7 +216,8 @@ function createRenderSections(deps) {
     const objectiveText = objectiveTextFor(R);
     const objectiveBadge = objectiveBadgeFor(R);
     const objY0 = R.y + 6;
-    const objH = objectiveText.length > 64 ? 76 : 62;
+    const objLines = estimateWrappedLines(objectiveText, R.panelW - 44, 6.4);
+    const objH = Math.max(58, 36 + objLines * 16);
     const objY1 = objY0 + objH;
     const objGlow = panelGlow({ key: "objective", y0: objY0, y1: objY1, roster: R.panelRoster, mode: R.mode });
     const objective = amoCard(
@@ -273,7 +291,10 @@ function createRenderSections(deps) {
     ])];
 
     const memY0 = R.y + 6;
-    const memH = R.membersExpanded ? Math.min(240, 36 + R.roster.length * 40) : Math.max(82, 46 + Math.ceil(R.roster.length / 4) * 32);
+    const chipsPerRow = Math.max(2, Math.floor((R.panelW - 48) / 102));
+    const memH = R.membersExpanded
+      ? Math.max(68, 40 + R.roster.length * 44)
+      : Math.max(80, 48 + Math.max(1, Math.ceil(R.roster.length / chipsPerRow)) * 31);
     const memY1 = memY0 + memH;
     const memGlow = panelGlow({ key: "members", y0: memY0, y1: memY1, roster: R.panelRoster, mode: R.mode });
     const membersCard = amoCard("sb-amo-R.members", [
@@ -322,7 +343,7 @@ function createRenderSections(deps) {
       },
       [
         ui.box({ key: "sb-amo-task-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
-        ui.text(String(t.label || "").slice(0, 48), { key: "sb-amo-task-label-" + t.seq, size: 11, weight: st === "done" ? 500 : 600, color: st === "pending" ? AMO.dim : "#FFFFFF", grow: 1, wrap: true }),
+        ui.text(ellipsize(t.label, 72), { key: "sb-amo-task-label-" + t.seq, size: 11, weight: st === "done" ? 500 : 600, color: st === "pending" ? AMO.dim : "#FFFFFF", grow: 1, minW: 0, wrap: true }),
         ui.text(st.toUpperCase(), { key: "sb-amo-task-status-" + t.seq, size: 8, weight: 700, color: tone }),
       ],
     );
@@ -332,7 +353,7 @@ function createRenderSections(deps) {
     const tone = taskTone(taskStatusOf(t));
     return ui.row({ key: "sb-amo-tchip-" + t.seq, gap: 5, align: "center", px: 7, py: 3, fill: "#0F0F10", border: blobAlpha(tone, 0.35), radius: 4 }, [
       ui.box({ key: "sb-amo-tchip-dot-" + t.seq, w: 6, h: 6, radius: 3, fill: tone }),
-      ui.text(String(t.label || "").slice(0, 18), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
+      ui.text(ellipsize(t.label, 26), { key: "sb-amo-tchip-text-" + t.seq, size: 10, weight: 600, color: "#FFFFFF" }),
     ]);
   }
 
@@ -361,13 +382,40 @@ function createRenderSections(deps) {
     return [head, track];
   }
 
+  function estimateCompactChipRows(items, availW) {
+    if (!items.length) return 1;
+    let rows = 1;
+    let used = 0;
+    for (const t of items) {
+      const chipW = Math.min(availW, Math.round(28 + ellipsize(t.label, 26).length * 5.8));
+      if (used > 0 && used + 5 + chipW > availW) {
+        rows += 1;
+        used = chipW;
+      } else {
+        used = used > 0 ? used + 5 + chipW : chipW;
+      }
+    }
+    return rows;
+  }
+
+  function estimateExpandedTasksH(items, panelW) {
+    if (!items.length) return 72;
+    const availPx = Math.max(100, panelW - 110);
+    const bodyH = items.reduce((sum, t) => sum + 14 + estimateWrappedLines(ellipsize(t.label, 72), availPx, 5.9) * 14, 0);
+    return 54 + bodyH + Math.max(0, items.length - 1) * 4;
+  }
+
   function buildTasks(R) {
     const progressPct = R.tasks.length ? Math.round((R.doneTasks / R.tasks.length) * 100) : 0;
-    const taskRows = R.tasks.slice(0, 10).map(buildTaskRow);
-    const compactTaskChips = R.tasks.slice(0, 5).map(buildTaskChip);
+    const shownRows = R.tasks.slice(0, 10);
+    const shownChips = R.tasks.slice(0, 5);
+    const taskRows = shownRows.map(buildTaskRow);
+    const compactTaskChips = shownChips.map(buildTaskChip);
     const tasksBody = buildTasksBody(R, taskRows, compactTaskChips);
     const taskY0 = R.y + 6;
-    const taskH = R.tasksExpanded ? Math.min(240, 50 + Math.max(1, R.tasks.slice(0, 10).length) * 28) : 76;
+    const taskH = R.tasksExpanded
+      ? estimateExpandedTasksH(shownRows, R.panelW)
+      : Math.max(76, 52 + estimateCompactChipRows(shownChips, Math.max(120, R.panelW - 48)) * 25);
     const taskY1 = taskY0 + taskH;
     const taskGlow = panelGlow({ key: "tasks", y0: taskY0, y1: taskY1, roster: R.panelRoster, mode: R.mode });
     const fillColor = R.mode === "error" ? AMO.red : R.mode === "completed" ? AMO.mint : AMO.emerald;
@@ -396,7 +444,7 @@ function createRenderSections(deps) {
         ui.text("#" + p.boardSeq, { key: "sb-amo-post-seq-" + p.boardSeq, size: 9, weight: 700, color: tone, tabular: true }),
       ]),
       ui.col({ key: "sb-amo-post-col-" + p.boardSeq, gap: 1, grow: 1, minW: 0 }, [
-        ui.text(String(p.body || "").slice(0, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
+        ui.text(ellipsize(p.body, 140), { key: "sb-amo-post-body-" + p.boardSeq, size: 11, weight: 500, color: "#E5E7EB", wrap: true }),
         ui.text("@" + p.authorName + " · " + kind + (stamp ? " · " + stamp : ""), { key: "sb-amo-post-meta-" + p.boardSeq, size: 9, color: AMO.muted, wrap: true }),
       ]),
     ]);
@@ -411,11 +459,21 @@ function createRenderSections(deps) {
     return postRows;
   }
 
+  function estimatePostsH(recent, panelW) {
+    if (!recent.length) return 78;
+    const availPx = Math.max(110, panelW - 92);
+    const rowsH = recent.reduce((sum, p) => {
+      const bodyLines = estimateWrappedLines(ellipsize(p.body, 140), availPx, 5.9);
+      return sum + 24 + bodyLines * 15;
+    }, 0);
+    return 44 + rowsH + Math.max(0, recent.length - 1);
+  }
+
   function buildPosts(R) {
     const recent = R.posts.slice(-3).reverse();
     const postRows = buildPostRows(recent);
     const postY0 = R.y + 6;
-    const postH = recent.length ? Math.min(240, 50 + recent.length * 56) : 78;
+    const postH = estimatePostsH(recent, R.panelW);
     const postY1 = postY0 + postH;
     const postGlow = panelGlow({ key: "posts", y0: postY0, y1: postY1, roster: R.panelRoster, mode: R.mode });
     const postsCard = amoCard(
