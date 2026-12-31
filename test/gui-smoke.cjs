@@ -193,6 +193,10 @@ function findRefreshButton(tree) {
   assert.equal(walk(treeError, (n) => n.kind === "text" && textOf(n) === "Reconnect").length, 1, "Reconnect primary text present");
   assert.ok(walk(treeError, (n) => n.kind === "text" && textOf(n) === "BLK_TASK_15").length === 1, "blocked badge shows BLK_TASK_15");
   assert.equal(walk(treeError, (n) => n.kind === "text" && /FAILED/.test(textOf(n))).length, 0, "blocked task must not say FAILED");
+  const errorSimBtn = walk(treeError, (n) => n.props && n.props.key === "sb-amo-sim")[0];
+  assert.ok(errorSimBtn && typeof errorSimBtn.props.onPress === "function", "sim/action button present in error mode");
+  errorSimBtn.props.onPress();
+  await wait(30);
 
   // 3b. Active board with retired/killed workers and blocked tasks stays running (not error).
   const freshAt = Date.now() - 30 * 1000;
@@ -202,6 +206,7 @@ function findRefreshButton(tree) {
     members: [
       { name: "coordinator", role: "coordinator", state: "working", lastActiveAt: freshAt },
       { name: "old-worker", role: "worker", state: "killed", lastActiveAt: freshAt - 600000 },
+      { name: "fading-worker", role: "worker", state: "stopped", lastActiveAt: Date.now() - 5000 },
       { name: "new-worker", role: "worker", state: "working", lastActiveAt: freshAt },
     ],
     tasks: [

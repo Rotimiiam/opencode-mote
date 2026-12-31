@@ -1,5 +1,5 @@
 const { BLOB_STYLE, MODE_CONFIG, IDLE_CREW, BLOB_FADE_MS, STALE_WORKING_MS } = require("./constants.js");
-const { blobAlpha, canvasEllipse, starPoints } = require("./util.js");
+const { blobAlpha, canvasEllipse, starPoints, applyFadeToShapes } = require("./util.js");
 
 const BLOB_FRACTIONS = [
   [0.78, 0.14],

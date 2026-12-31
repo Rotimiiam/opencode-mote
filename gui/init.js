@@ -511,7 +511,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const { triggerWake, triggerAllBlobs, buildGlobalOverlayShapes, syncAndStepBlobs, handleBlobPointerMove, handleBlobPointerDown } = require("./lib/physics.js").createPhysics(physicsEnv);
   const sections = require("./lib/render.js").createRenderSections({
     panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged,
-    triggerWake: (i) => triggerWake(i), Images, ensureLogoImage, ensureWordmarkImage,
+    triggerWake: (i) => triggerWake(i), triggerAllBlobs: () => triggerAllBlobs(), poll: () => poll(),
+    Images, ensureLogoImage, ensureWordmarkImage,
   });
 
   let globalContrib = null;

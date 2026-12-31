@@ -4,7 +4,7 @@ const { blobAlpha, roleTitle, roleInitials, toneFor, fmtTime } = require("./util
 const { logoAnim, titleBarBgShapes, statusPingShapes } = require("./titlebar.js");
 
 function createRenderSections(deps) {
-  const { panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged, triggerWake, Images, ensureLogoImage, ensureWordmarkImage } = deps;
+  const { panelGlow, amoCard, amoStatTile, smallDarkBtn, blobCounts, buildBlobLayers, notifyPanelChanged, triggerWake, triggerAllBlobs, poll, Images, ensureLogoImage, ensureWordmarkImage } = deps;
 
   function hubSubFor(R) {
     if (R.mode === "completed") return "mission complete // " + R.doneTasks + "/" + R.tasks.length;
