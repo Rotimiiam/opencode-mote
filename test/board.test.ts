@@ -671,3 +671,42 @@ test("manager: sweepIdleWorkers retires idle workers after the window (never the
     store.close();
   }
 });
+
+test("manager: sweepIdleWorkers retires waiting workers after 2m while keeping working workers until 10m", async () => {
+  const store = new BoardStore(":memory:");
+  let seq = 1;
+  const mockClient: SessionClient = {
+    session: {
+      async create() {
+        return { data: { id: `ses_wt_${seq++}` } };
+      },
+      async promptAsync() {},
+    },
+  };
+  try {
+    const mgr = new SwarmManager(store, mockClient, "/tmp");
+    const { board } = mgr.ensureBoard("ses_coord", "Waiting Sweep", "Test shorter waiting TTL");
+    const { member: wWait } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "idle-one",
+      role: "fixer",
+      brief: "Finish quickly",
+    });
+    const { member: wWork } = await mgr.spawnWorker({
+      boardId: board.id,
+      coordinatorSessionId: "ses_coord",
+      name: "busy-one",
+      role: "fixer",
+      brief: "Run long CI",
+    });
+    mgr.onSessionIdle(wWait.sessionId!);
+    const threeMinAgo = Date.now() - 3 * 60 * 1000;
+    (store as any).db.prepare("UPDATE members SET last_active_at = ? WHERE board_id = ? AND name IN (?, ?)").run(threeMinAgo, board.id, "idle-one", "busy-one");
+    const retired = mgr.sweepIdleWorkers();
+    assert.ok(retired.includes("idle-one"), "waiting worker retired after 2m");
+    assert.ok(!retired.includes("busy-one"), "working worker kept until 10m");
+  } finally {
+    store.close();
+  }
+});

@@ -133,13 +133,24 @@ function createBlobs(state) {
     };
   }
 
+  function isCoordinatorMember(m) {
+    if (!m) return false;
+    const name = String(m.name || "").toLowerCase();
+    const role = String(m.role || "").toLowerCase();
+    return name === "coordinator" || role === "coordinator";
+  }
+
   function buildBlobRoster(snap, mode, now) {
     const t = typeof now === "number" ? now : Date.now();
-    const members = snap && Array.isArray(snap.members) ? snap.members.filter(Boolean) : [];
+    const members = snap && Array.isArray(snap.members)
+      ? snap.members.filter((m) => m && !isCoordinatorMember(m))
+      : [];
     const base =
       members.length > 0
         ? members.map((m, i) => rosterEntryFor(m, i, mode, t))
-        : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "", fade: 1 }));
+        : snap && Array.isArray(snap.members) && snap.members.length > 0
+          ? []
+          : IDLE_CREW.map((m) => ({ name: m.name, role: m.role, rawState: m.state, modelId: "", activity: "", fade: 1 }));
     return base
       .filter((b) => b.fade > 0.02)
       .slice(0, 24)

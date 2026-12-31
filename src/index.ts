@@ -306,17 +306,7 @@ export async function swarmBoardPlugin(input: PluginInputLike, options?: SwarmBo
     },
 
     event: async ({ event }: { event: { type?: string; properties?: Record<string, any> } }) => {
-      const type = event?.type;
-      const props = event?.properties ?? {};
-      const sessionId = props.sessionID ?? props.sessionId ?? props.info?.id;
-      if (!sessionId) return;
-
-      if (type === "session.idle") {
-        manager.onSessionIdle(sessionId);
-      } else if (type === "session.error") {
-        const errMsg = props.error?.message ?? props.message ?? "Unknown session error";
-        manager.onSessionError(sessionId, String(errMsg));
-      }
+      handleRuntimeEvent(manager, event);
     },
 
     "chat.headers": async (
@@ -1315,6 +1305,86 @@ function createModelRequestHook(sessionAgents: Map<string, string>) {
   };
 }
 
+const IDLE_SWEEP_INTERVAL_MS = 30 * 1000;
+const SUBSCRIBED_SESSION_EVENTS = ["session.idle", "session.status", "session.error"];
+
+function eventSessionId(event: any): string | null {
+  const props = event?.properties ?? event ?? {};
+  const id = props.sessionID ?? props.sessionId ?? props.info?.id ?? event?.sessionID ?? event?.sessionId;
+  return typeof id === "string" && id ? id : null;
+}
+
+function handleRuntimeEvent(manager: SwarmManager, event: any): void {
+  const type = event?.type;
+  const sessionId = eventSessionId(event);
+  if (!type || !sessionId) return;
+  const props = event?.properties ?? event ?? {};
+  if (type === "session.idle") {
+    manager.onSessionIdle(sessionId);
+    return;
+  }
+  if (type === "session.status") {
+    const statusType = String(props.status?.type || "").toLowerCase();
+    if (statusType === "idle") manager.onSessionIdle(sessionId);
+    else if (statusType === "busy") manager.onToolActivity(sessionId, "busy");
+    return;
+  }
+  if (type === "session.error") {
+    const errMsg = props.error?.message ?? props.message ?? "Unknown session error";
+    manager.onSessionError(sessionId, String(errMsg));
+  }
+}
+
+function isAsyncIterable(value: unknown): value is AsyncIterable<any> {
+  return !!value && typeof (value as any)[Symbol.asyncIterator] === "function";
+}
+
+function runEventSubscriptionLoop(
+  stream: AsyncIterable<any>,
+  signal: AbortSignal,
+  manager: SwarmManager,
+): void {
+  void (async () => {
+    try {
+      for await (const event of stream) {
+        if (signal.aborted) break;
+        handleRuntimeEvent(manager, event);
+      }
+    } catch (err) {
+      if (!signal.aborted) {
+        console.warn("[swarm-board] event stream ended", String((err as any)?.message ?? err));
+      }
+    }
+  })();
+}
+
+function registerV2EventSubscription(
+  ctx: any,
+  manager: SwarmManager,
+  registrations: DisposableRegistration[],
+): void {
+  if (typeof ctx?.event?.subscribe !== "function") return;
+  const controller = new AbortController();
+  registrations.push({ dispose: () => controller.abort() });
+  try {
+    const stream = ctx.event.subscribe({ types: SUBSCRIBED_SESSION_EVENTS, signal: controller.signal });
+    if (isAsyncIterable(stream)) {
+      runEventSubscriptionLoop(stream, controller.signal, manager);
+    }
+  } catch (err) {
+    console.warn("[swarm-board] event subscribe failed", String((err as any)?.message ?? err));
+  }
+}
+
+function registerIdleSweepTimer(
+  manager: SwarmManager,
+  registrations: DisposableRegistration[],
+): void {
+  const timer = setInterval(() => sweepIdleWorkersQuietly(manager), IDLE_SWEEP_INTERVAL_MS);
+  if (typeof timer?.unref === "function") timer.unref();
+  registrations.push({ dispose: () => clearInterval(timer) });
+}
+
 async function registerV2SessionHooks(
   ctx: any,
   sessionAgents: Map<string, string>,
@@ -1384,6 +1454,8 @@ async function setupV2(ctx: any) {
   const runTool = createV2RunTool(manager, handlers);
   await registerV2ToolTransform(ctx, runTool, registrations);
   await registerV2SessionHooks(ctx, sessionAgents, registrations);
+  registerV2EventSubscription(ctx, manager, registrations);
+  registerIdleSweepTimer(manager, registrations);
   return createV2Dispose({ registrations, store, manager, holdsRpc, holdsHttp });
 }
 

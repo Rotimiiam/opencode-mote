@@ -705,10 +705,17 @@ function createRenderSections(deps) {
     return header;
   }
 
+  function isActiveSubagent(m) {
+    if (!m) return false;
+    const st = String(m.state || "").toLowerCase();
+    if (st === "killed" || st === "stopped") return false;
+    const name = String(m.name || "").toLowerCase();
+    const role = String(m.role || "").toLowerCase();
+    return name !== "coordinator" && role !== "coordinator";
+  }
+
   function buildStats(R) {
-    const activeMembers = R.hasBoard
-      ? R.members.filter((m) => !["killed", "stopped"].includes(String(m && m.state).toLowerCase()))
-      : R.members;
+    const activeMembers = R.hasBoard ? R.members.filter(isActiveSubagent) : R.members;
     const memberCount = R.hasBoard ? activeMembers.length : R.roster.length;
     const statW = Math.max(60, (R.panelW - 20 - 18) / 4);
     const statDefs = [

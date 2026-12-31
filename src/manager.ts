@@ -13,7 +13,8 @@ const COORDINATOR_WAKE_KINDS = new Set<PostKind>(["handoff", "question", "verdic
 const FINISH_KINDS = new Set<PostKind>(["done", "verdict"]);
 const WAKE_COOLDOWN_MS = 15_000;
 const FRESH_WORKING_MS = 5 * 60 * 1000;
-const DEFAULT_IDLE_RETIRE_MS = 15 * 60 * 1000;
+const DEFAULT_IDLE_RETIRE_MS = 10 * 60 * 1000;
+const DEFAULT_WAITING_RETIRE_MS = 2 * 60 * 1000;
 const MAX_TASK_LABEL_LEN = 120;
 
 type WakeDecision = "wake" | "silent" | "disabled" | "non_actionable_kind" | "cooldown";
@@ -108,7 +109,8 @@ function isIdleWorker(member: Member, now: number, maxIdleMs: number): boolean {
   if (member.name === "coordinator") return false;
   const state = String(member.state || "").toLowerCase();
   if (state !== "waiting" && state !== "working") return false;
-  return now - (member.lastActiveAt || 0) > maxIdleMs;
+  const limit = state === "waiting" ? Math.min(maxIdleMs, DEFAULT_WAITING_RETIRE_MS) : maxIdleMs;
+  return now - (member.lastActiveAt || 0) > limit;
 }
 
 function isFreshWorking(member: Member, now: number): boolean {

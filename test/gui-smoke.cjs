@@ -144,7 +144,7 @@ function findRefreshButton(tree) {
   assert.equal(layers.length, 2, "back and front blob canvases rendered");
   assert.deepEqual(layers[1].props.viewBox, [400, 760], "blob canvas viewBox matches panel width/height");
   const shapes = shapesOf(treeWorking);
-  assert.ok(Array.isArray(shapes) && shapes.length > 40, "canvas has motes and slime blobs");
+  assert.ok(Array.isArray(shapes) && shapes.length >= 40, "canvas has motes and slime blobs");
   assert.ok(shapes.some((s) => s.kind === "path" && typeof s.d === "string" && s.d.includes("C")), "slime blob path rendered");
   assert.ok(shapes.some((s) => s.kind === "circle" && s.stroke && s.radius > 20), "working aura ring rendered");
   const headBg = walk(treeWorking, (n) => n.kind === "canvas" && n.props.key === "sb-amo-head-bg")[0];
@@ -163,6 +163,8 @@ function findRefreshButton(tree) {
   const hitTargets = walk(treeWorking, (n) => n.kind === "box" && String(n.props.key || "").startsWith("sb-blob-hit-"));
   assert.equal(hitTargets.length, 2, "one hit target per sidebar-local blob");
   assert.ok(hitTargets.every((h) => typeof h.props.onPress === "function"), "blob hit targets handle click");
+  const memStatNodes = walk(treeWorking, (n) => n.kind === "text" && String(n.props.key || "").includes("stat-R.members"));
+  assert.ok(memStatNodes.some((n) => textOf(n) === "2"), "MEMBERS stat excludes coordinator to match subagent count");
 
   // 2. Completed state.
   snapshot = {
