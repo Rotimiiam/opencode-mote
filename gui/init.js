@@ -13,10 +13,10 @@ const BOARD_PORT = 6199;
 const GUI_INFO_URL = "http://127.0.0.1:" + BOARD_PORT + "/api/gui-info";
 const BOARD_EMBED_URL = "http://127.0.0.1:" + BOARD_PORT + "/?embedded=1";
 const POLL_INTERVAL_MS = 2000;
-const BOOST_ANIM_MS = 16;
+const BOOST_ANIM_MS = 33;
 const BOOST_DURATION_MS = 5000;
-const ACTIVE_ANIM_MS = 33;
-const IDLE_ANIM_MS = 50;
+const ACTIVE_ANIM_MS = 66;
+const IDLE_ANIM_MS = 100;
 const IDLE_SLEEP_AFTER_MS = 45000;
 const IDLE_SLEEP_MS = 20 * 60 * 1000;
 const PULSE_MS = 4200;
@@ -187,6 +187,7 @@ module.exports = plugin.defineWindow((ctx) => {
   }
 
   let panelActive = true;
+  let lastPollSig = "";
   let info = null;
   let infoError = null;
   let lastRpcDiag = "";
@@ -444,11 +445,20 @@ module.exports = plugin.defineWindow((ctx) => {
     } else {
       consecutivePollFailures = 0;
     }
-    if (contrib && typeof contrib.Refresh === "function") {
-      try {
-        contrib.Refresh();
-      } catch {
-        // ignore refresh errors
+    let sig = "";
+    try {
+      sig = JSON.stringify((info && info.snapshot) || null) + "|" + String(infoError || "");
+    } catch {
+      sig = String(Date.now());
+    }
+    if (sig !== lastPollSig) {
+      lastPollSig = sig;
+      if (contrib && typeof contrib.Refresh === "function") {
+        try {
+          contrib.Refresh();
+        } catch {
+          // ignore refresh errors
+        }
       }
     }
   }
@@ -940,7 +950,10 @@ module.exports = plugin.defineWindow((ctx) => {
   function refreshAnimated() {
     try {
       if (contrib && typeof contrib.Refresh === "function") contrib.Refresh();
-      if (globalContrib && typeof globalContrib.Refresh === "function") globalContrib.Refresh();
+      // The window overlay is a full-window canvas: refresh it every other tick
+      // (and every tick only while a boost is active) to cut per-frame GPU work.
+      const wantGlobal = isBoostActive() || animTick % 2 === 0;
+      if (wantGlobal && globalContrib && typeof globalContrib.Refresh === "function") globalContrib.Refresh();
     } catch {
       // ignore
     }
