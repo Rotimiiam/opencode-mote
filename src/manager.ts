@@ -166,8 +166,13 @@ function memberModelRef(member: Member): ModelRef | undefined {
 
 function workerAgentName(role: string): string | undefined {
   if (!role) return undefined;
-  if (role === "worker" || role === "coordinator") return undefined;
-  return role;
+  const r = role.trim();
+  if (r === "worker" || r === "coordinator") return undefined;
+  // Agent ids are lowercase slugs. Human-readable role titles such as
+  // "Codebase Investigator" are never agent names and would fail the child
+  // session with AgentNotFoundError, so they fall back to the default agent.
+  if (!/^[a-z][a-z0-9_-]{0,40}$/.test(r)) return undefined;
+  return r;
 }
 
 function buildPromptPayload(member: Member, promptText: string, workspaceDir: string): PromptPayload {
@@ -315,8 +320,7 @@ export class SwarmManager {
   private resolveAgentName(input: SpawnWorkerInput): string | undefined {
     const explicit = input.agent?.trim();
     if (explicit) return explicit;
-    if (!input.role || input.role === "worker") return undefined;
-    return input.role.trim();
+    return workerAgentName(input.role);
   }
 
   private async createWorkerSession(
